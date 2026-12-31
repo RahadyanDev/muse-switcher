@@ -1691,7 +1691,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
     guard let acc = store.accounts.first(where: { $0.id == accountId }) else { throw AppError("账号不存在") }
     // Per-account VPN is Windows-only for now. A VPN account synced from
     // Windows must never silently open direct on macOS.
-    if acc.network?.isVpn == true {
+    if acc.network?.blocksDirectOpen == true {
       accountErrors[accountId] = "该账号已启用 VPN，macOS 暂不支持（已阻止直连）。请在 Windows 上打开，或在账号设置中改回系统/自定义代理。"
       emitSnapshot()
       throw AppError("VPN accounts are not supported on macOS yet (direct connection blocked)")
@@ -2400,6 +2400,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
     guard let dict = raw as? [String: Any],
           let mode = (dict["mode"] as? String)?.lowercased() else {
       return AccountNetwork(version: 1, mode: hasProxy ? "custom_proxy" : "system", vpn: nil)
+    }
+    // A selection written by a newer build fails closed instead of
+    // being reinterpreted (even "system") by this build.
+    if let version = dict["version"] as? Int, version != 1 {
+      return AccountNetwork(
+        version: version, mode: "vpn",
+        vpn: AccountVpnSelection(provider: "unsupported", country: "", lastGoodServer: nil)
+      )
     }
     switch mode {
     case "system":

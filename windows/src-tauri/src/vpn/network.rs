@@ -118,6 +118,34 @@ impl AccountNetwork {
   /// only have `proxy_url`. Unknown fields never survive: deserialization
   /// into this struct is the allowlist.
   pub fn normalized(self, proxy_url: Option<&str>) -> Self {
+    // A record from a newer build (unknown version) must fail closed
+    // whatever its mode says: this build cannot know that a future
+    // "system" still means direct. Preserve version/provider/country
+    // so a load -> save round-trip through this build does not erase
+    // the selection, and keep normalization idempotent.
+    if self.version != ACCOUNT_NETWORK_VERSION {
+      let vpn = self.vpn.unwrap_or(VpnSelection {
+        provider: String::new(),
+        country: String::new(),
+        last_good_server: None,
+      });
+      let mut provider = sanitize_provider(&vpn.provider);
+      if provider.is_empty() {
+        provider = sanitize_provider(&self.mode);
+      }
+      if matches!(provider.as_str(), "" | "vpn" | "system" | "custom_proxy") {
+        provider = "unsupported".into();
+      }
+      return Self {
+        version: self.version,
+        mode: "vpn".into(),
+        vpn: Some(VpnSelection {
+          provider,
+          country: sanitize_country_code(&vpn.country),
+          last_good_server: sanitize_server_ip(vpn.last_good_server.as_deref()),
+        }),
+      };
+    }
     let has_proxy = proxy_url.map(|p| !p.trim().is_empty()).unwrap_or(false);
     match self.mode.trim().to_ascii_lowercase().as_str() {
       "system" => {
@@ -234,6 +262,42 @@ mod tests {
     let normalized = parsed.normalized(None);
     assert!(normalized.is_vpn());
     assert_eq!(normalized.supported_vpngate_country(), None);
+  }
+
+  #[test]
+  fn unknown_version_and_mode_survive_round_trip_and_fail_closed() {
+    // A record written by a newer build (unknown version, unknown mode,
+    // unknown extra fields) must not be downgraded to system/custom by
+    // this build's load -> normalize -> save cycle: after one
+    // normalization it is a stable, VPN-shaped, unsupported selection,
+    // and re-serializing/re-parsing it changes nothing further.
+    for stored in [
+      json!({"version": 99, "mode": "wireguard",
+             "vpn": {"provider": "wireguard", "country": "jp", "futureField": true},
+             "futureTopLevel": {"x": 1}}),
+      json!({"version": 99, "mode": "vpn",
+             "vpn": {"provider": "vpngate", "country": "jp"}}),
+      json!({"version": 2, "mode": "some-future-mode", "vpn": {"country": "kr"}}),
+      // Even a future "system" must not be read as direct by this build.
+      json!({"version": 99, "mode": "system"}),
+    ] {
+      let parsed: AccountNetwork = serde_json::from_value(stored).unwrap();
+      let normalized = parsed.normalized(Some("socks5://127.0.0.1:1080"));
+      assert!(normalized.is_vpn(), "downgraded: {normalized:?}");
+      assert_eq!(normalized.supported_vpngate_country(), None);
+      assert_ne!(normalized.version, ACCOUNT_NETWORK_VERSION);
+      // Unknown fields never survive (no smuggled credentials/configs).
+      let serialized = serde_json::to_string(&normalized).unwrap();
+      assert!(!serialized.contains("futureField"), "{serialized}");
+      assert!(!serialized.contains("futureTopLevel"), "{serialized}");
+      // Round-trip is idempotent: sync/backup through this build keeps
+      // the fail-closed selection instead of erasing it.
+      let reparsed: AccountNetwork = serde_json::from_str(&serialized).unwrap();
+      assert_eq!(reparsed.normalized(None), normalized);
+      // The renderer payload path also refuses to start it.
+      let payload: Value = serde_json::from_str(&serialized).unwrap();
+      assert!(AccountNetwork::from_payload(Some(&payload), None).is_err());
+    }
   }
 
   #[test]

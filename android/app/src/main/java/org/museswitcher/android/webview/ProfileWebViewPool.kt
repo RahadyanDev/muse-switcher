@@ -35,6 +35,7 @@ import org.museswitcher.android.data.CookieParser
 import org.museswitcher.android.data.CookieSpec
 import org.museswitcher.android.data.MuseJson
 import org.museswitcher.android.data.QuotaInfo
+import org.museswitcher.android.data.networkBlocksDirectOpen
 import org.museswitcher.android.net.AccountProxyManager
 import org.museswitcher.android.ui.AppLang
 import org.museswitcher.android.ui.UiLocale
@@ -146,7 +147,61 @@ class ProfileWebViewPool(
         )
     }
 
+    /**
+     * Per-account VPN is Windows-only for now. A VPN (or unknown-mode /
+     * newer-version) account must fail closed on Android with an
+     * explicit message, never open direct. Checks both the passed
+     * record and the latest stored one so a stale caller cannot bypass
+     * a network change that arrived via sync.
+     */
+    private fun networkBlocked(account: AccountRecord): Boolean =
+        account.networkBlocksDirectOpen() ||
+            (getLatestAccount(account.id)?.networkBlocksDirectOpen() == true)
+
+    private fun showNetworkBlockedMessage() {
+        onToast(
+            AppLang.tr(
+                uiLocale(),
+                "该账号已启用 VPN，Android 暂不支持（已阻止直连）。请在 Windows 上打开，或在账号设置中改回系统/自定义代理。",
+                "This account uses a per-account VPN, which Android does not support yet (direct connection blocked). Open it on Windows, or change it back to system/custom proxy there.",
+                "이 계정은 계정별 VPN을 사용하며 Android는 아직 지원하지 않습니다(직접 연결 차단됨). Windows에서 열거나, 그곳에서 시스템/사용자 프록시로 되돌리세요.",
+                "Этот аккаунт использует VPN, который Android пока не поддерживает (прямое подключение заблокировано). Откройте его в Windows или верните там системный/пользовательский прокси.",
+            )
+        )
+    }
+
+    /** Destroys warm views of accounts that may not open direct. */
+    fun evictNetworkBlockedAccounts(accounts: List<AccountRecord>) {
+        var evictedActive = false
+        for (account in accounts) {
+            if (account.networkBlocksDirectOpen() && warmViews.containsKey(account.id)) {
+                destroyWebView(account.id)
+                if (activeAccountId == account.id) evictedActive = true
+            }
+        }
+        if (evictedActive) {
+            activeAccountId = null
+            ++switchGeneration
+            for (wv in warmViews.values) {
+                wv.visibility = View.GONE
+                wv.onPause()
+            }
+        }
+    }
+
     fun showAccount(account: AccountRecord, reloadIfExisting: Boolean = false) {
+        if (networkBlocked(account)) {
+            ++switchGeneration
+            ++injectGeneration
+            destroyWebView(account.id)
+            if (activeAccountId == account.id) activeAccountId = null
+            for (wv in warmViews.values) {
+                wv.visibility = View.GONE
+                wv.onPause()
+            }
+            showNetworkBlockedMessage()
+            return
+        }
         val prevId = activeAccountId
         if (prevId != account.id) {
             ++injectGeneration
@@ -270,6 +325,11 @@ class ProfileWebViewPool(
      * retrying briefly while a freshly loaded WebView finishes hydrating. Strictly origin-locked to HTTPS muse.ai.
      */
     fun injectTextToAccount(account: AccountRecord, text: String, onDone: (Boolean) -> Unit) {
+        if (networkBlocked(account)) {
+            showNetworkBlockedMessage()
+            onDone(false)
+            return
+        }
         if (activeAccountId != account.id) {
             showAccount(account)
         }
@@ -732,6 +792,12 @@ class ProfileWebViewPool(
         recentDownloadUrls[url] = now
 
         val fresh = getLatestAccount(account.id) ?: account
+        if (networkBlocked(fresh)) {
+            // Downloads would leave through proxyUrl/system, not the
+            // account VPN: block them for VPN/unsupported accounts.
+            showNetworkBlockedMessage()
+            return
+        }
         val locale = uiLocale()
         when {
             url.startsWith("https://") -> {

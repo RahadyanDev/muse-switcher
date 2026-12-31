@@ -33,6 +33,14 @@ struct AccountNetwork: Codable, Equatable {
   var vpn: AccountVpnSelection?
 
   var isVpn: Bool { mode == "vpn" }
+
+  /// Fail closed on anything this build cannot run itself: VPN mode, an
+  /// unknown mode, or a record written by a newer version (whose
+  /// "system" this build cannot interpret). Only a version-1
+  /// system/custom_proxy selection may open on macOS.
+  var blocksDirectOpen: Bool {
+    version != 1 || (mode != "system" && mode != "custom_proxy")
+  }
 }
 
 struct MuseAccountRecord: Codable, Equatable {

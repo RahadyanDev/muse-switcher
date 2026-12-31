@@ -98,6 +98,27 @@ test("normalizeAccountNetwork fails closed on unknown modes and bad values", () 
   assert.equal(badCountry.vpn?.lastGoodServer, null);
 });
 
+test("normalizeAccountNetwork fails closed on unknown versions, idempotently", () => {
+  // Records from a newer build must never be downgraded to system or
+  // to a startable VPNGate selection by this build, whatever mode they
+  // claim; re-normalizing the result (backup/sync round-trip) is stable.
+  for (const stored of [
+    { version: 99, mode: "system" },
+    { version: 99, mode: "custom_proxy" },
+    { version: 99, mode: "vpn", vpn: { provider: "vpngate", country: "jp" } },
+    { version: 2, mode: "wireguard", vpn: { country: "jp" } },
+    { version: "1", mode: "vpn", vpn: { provider: "vpngate", country: "jp" } },
+  ]) {
+    const normalized = normalizeAccountNetwork(stored, "socks5://127.0.0.1:1080");
+    assert.equal(isVpnNetwork(normalized), true, JSON.stringify(stored));
+    assert.equal(isSupportedVpnSelection(normalized), false, JSON.stringify(stored));
+    assert.deepEqual(
+      normalizeAccountNetwork(JSON.parse(JSON.stringify(normalized)), null),
+      normalized
+    );
+  }
+});
+
 import { timezoneSuggestionForCountry, VPNGATE_COUNTRIES } from "../shared/account-network";
 
 test("VPNGATE_COUNTRIES have unique codes and timezone suggestions", () => {

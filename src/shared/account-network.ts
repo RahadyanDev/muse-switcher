@@ -190,6 +190,18 @@ export function normalizeAccountNetwork(
   }
   const record = raw as Record<string, unknown>;
   const mode = typeof record.mode === "string" ? record.mode.trim().toLowerCase() : "";
+  if ("version" in record && record.version !== ACCOUNT_NETWORK_VERSION) {
+    // Written by a newer build: this build cannot know what its modes
+    // mean (even "system"), so fail closed as an unsupported VPN
+    // selection instead of downgrading it to system/VPNGate. The
+    // provider is forced to "unsupported" so re-normalizing the result
+    // can never turn it back into a startable VPNGate selection.
+    return {
+      version: ACCOUNT_NETWORK_VERSION,
+      mode: "vpn",
+      vpn: { provider: "unsupported", country: "", lastGoodServer: null },
+    };
+  }
   if (mode === "system") {
     return hasProxy ? customProxyNetwork() : systemNetwork();
   }

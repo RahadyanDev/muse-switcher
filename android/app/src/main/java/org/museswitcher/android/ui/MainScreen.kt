@@ -77,6 +77,7 @@ import org.museswitcher.android.R
 import org.museswitcher.android.data.AccountRecord
 import org.museswitcher.android.data.AccountRouting
 import org.museswitcher.android.data.ReleaseUpdateInfo
+import org.museswitcher.android.data.networkBlocksDirectOpen
 import org.museswitcher.android.ui.theme.AtelierDanger
 import org.museswitcher.android.ui.theme.AtelierOnline
 import org.museswitcher.android.ui.theme.AtelierPrimaryLight
@@ -662,7 +663,17 @@ private fun DrawerAccountCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (!account.proxyUrl.isNullOrBlank()) {
+                    if (account.networkBlocksDirectOpen()) {
+                        Text(
+                            text = "VPN",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    } else if (!account.proxyUrl.isNullOrBlank()) {
                         Text(
                             text = AppLang.tr(locale, "代理", "Proxy", "프록시", "Прокси"),
                             style = MaterialTheme.typography.labelSmall,
@@ -840,7 +851,17 @@ private fun buildAccountSubtitle(acc: AccountRecord, locale: UiLocale): String {
     AccountRouting.remainingQuotaPercent(acc)?.let {
         parts.add(AppLang.tr(locale, "剩余 $it%", "$it% left", "잔여 $it%", "ост. $it%"))
     }
-    if (!acc.proxyUrl.isNullOrBlank()) {
+    if (acc.networkBlocksDirectOpen()) {
+        parts.add(
+            AppLang.tr(
+                locale,
+                "VPN · 仅 Windows",
+                "VPN · Windows only",
+                "VPN · Windows 전용",
+                "VPN · только Windows",
+            )
+        )
+    } else if (!acc.proxyUrl.isNullOrBlank()) {
         parts.add(AppLang.tr(locale, "独立代理", "Proxy", "프록시", "Прокси"))
     }
     if (parts.isEmpty() && !acc.email.isNullOrBlank()) {
