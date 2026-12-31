@@ -163,3 +163,7 @@ MIT License.
    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=lucaisgrowing/muse-switcher&type=Date" />
  </picture>
 </a>
+
+---
+
+Made by Brudzewo Muse AI
