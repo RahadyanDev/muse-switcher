@@ -74,8 +74,16 @@ fun AccountRecord.networkBlocksDirectOpen(): Boolean {
     val raw = network ?: return false
     if (raw is JsonNull) return false
     val obj = raw as? JsonObject ?: return true
-    val version = (obj["version"] as? JsonPrimitive)?.intOrNull
-    val mode = (obj["mode"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase()
+    // intOrNull/contentOrNull also parse string primitives, so a
+    // malformed {"version":"1"} must not pass as version 1.
+    val versionPrim = obj["version"] as? JsonPrimitive
+    val version = if (versionPrim?.isString == false) versionPrim.intOrNull else null
+    val modePrim = obj["mode"] as? JsonPrimitive
+    val mode = if (modePrim?.isString == true) {
+        modePrim.contentOrNull?.trim()?.lowercase()
+    } else {
+        null
+    }
     return !(version == 1 && (mode == "system" || mode == "custom_proxy"))
 }
 
