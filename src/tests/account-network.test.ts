@@ -97,3 +97,16 @@ test("normalizeAccountNetwork fails closed on unknown modes and bad values", () 
   assert.equal(isSupportedVpnSelection(badCountry), false);
   assert.equal(badCountry.vpn?.lastGoodServer, null);
 });
+
+import { timezoneSuggestionForCountry, VPNGATE_COUNTRIES } from "../shared/account-network";
+
+test("VPNGATE_COUNTRIES have unique codes and timezone suggestions", () => {
+  const codes = new Set(VPNGATE_COUNTRIES.map((c) => c.code));
+  assert.equal(codes.size, VPNGATE_COUNTRIES.length);
+  assert.equal(timezoneSuggestionForCountry("jp"), "Asia/Tokyo");
+  assert.equal(timezoneSuggestionForCountry("zz"), "");
+  for (const c of VPNGATE_COUNTRIES) {
+    assert.match(c.code, /^[a-z]{2}$/);
+    assert.ok(c.timezone.includes("/"));
+  }
+});

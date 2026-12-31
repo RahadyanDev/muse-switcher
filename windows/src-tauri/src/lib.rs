@@ -265,6 +265,9 @@ pub fn run() {
     .expect("error while building Muse Switcher Windows app")
     .run(|app_handle, event| {
       if matches!(event, tauri::RunEvent::Exit) {
+        if let Some(mgr) = app_handle.try_state::<Arc<AppManager>>() {
+          mgr.stop_vpn_tunnels();
+        }
         if let Some(tray) = app_handle.remove_tray_by_id("muse-switcher-tray") {
           let _ = tray.set_visible(false);
         }

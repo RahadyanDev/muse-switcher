@@ -1,4 +1,4 @@
-use crate::vpn::AccountNetwork;
+use crate::vpn::{AccountNetwork, VpnTunnelStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -1131,6 +1131,8 @@ pub struct ManagerSnapshot {
   pub downloads: Vec<DownloadItemRecord>,
   pub relay_state: RelayState,
   pub relay_vault_status: Option<RelayVaultStatus>,
+  #[serde(default)]
+  pub vpn_tunnels: Vec<VpnTunnelStatus>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

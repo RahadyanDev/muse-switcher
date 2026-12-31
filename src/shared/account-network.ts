@@ -237,3 +237,49 @@ export function isSupportedVpnSelection(
     sanitizeCountryCode(network?.vpn?.country) !== ""
   );
 }
+
+// ---------------------------------------------------------------------------
+// VPN Gate country choices for the Add/Edit Account dropdown. Availability
+// varies over time; picking a country with no live server fails closed
+// with an actionable error instead of opening direct.
+// ---------------------------------------------------------------------------
+
+export interface VpnGateCountry {
+  code: string;
+  labelZh: string;
+  labelEn: string;
+  timezone: string;
+}
+
+export const VPNGATE_COUNTRIES: readonly VpnGateCountry[] = [
+  { code: "jp", labelZh: "日本", labelEn: "Japan", timezone: "Asia/Tokyo" },
+  { code: "kr", labelZh: "韩国", labelEn: "South Korea", timezone: "Asia/Seoul" },
+  { code: "us", labelZh: "美国", labelEn: "United States", timezone: "America/Los_Angeles" },
+  { code: "gb", labelZh: "英国", labelEn: "United Kingdom", timezone: "Europe/London" },
+  { code: "de", labelZh: "德国", labelEn: "Germany", timezone: "Europe/Berlin" },
+  { code: "fr", labelZh: "法国", labelEn: "France", timezone: "Europe/Paris" },
+  { code: "nl", labelZh: "荷兰", labelEn: "Netherlands", timezone: "Europe/Amsterdam" },
+  { code: "ca", labelZh: "加拿大", labelEn: "Canada", timezone: "America/Toronto" },
+  { code: "au", labelZh: "澳大利亚", labelEn: "Australia", timezone: "Australia/Sydney" },
+  { code: "sg", labelZh: "新加坡", labelEn: "Singapore", timezone: "Asia/Singapore" },
+  { code: "hk", labelZh: "中国香港", labelEn: "Hong Kong", timezone: "Asia/Hong_Kong" },
+  { code: "tw", labelZh: "中国台湾", labelEn: "Taiwan", timezone: "Asia/Taipei" },
+  { code: "th", labelZh: "泰国", labelEn: "Thailand", timezone: "Asia/Bangkok" },
+  { code: "vn", labelZh: "越南", labelEn: "Vietnam", timezone: "Asia/Ho_Chi_Minh" },
+  { code: "my", labelZh: "马来西亚", labelEn: "Malaysia", timezone: "Asia/Kuala_Lumpur" },
+  { code: "id", labelZh: "印度尼西亚", labelEn: "Indonesia", timezone: "Asia/Jakarta" },
+  { code: "in", labelZh: "印度", labelEn: "India", timezone: "Asia/Kolkata" },
+  { code: "ph", labelZh: "菲律宾", labelEn: "Philippines", timezone: "Asia/Manila" },
+  { code: "br", labelZh: "巴西", labelEn: "Brazil", timezone: "America/Sao_Paulo" },
+  { code: "ro", labelZh: "罗马尼亚", labelEn: "Romania", timezone: "Europe/Bucharest" },
+  { code: "pl", labelZh: "波兰", labelEn: "Poland", timezone: "Europe/Warsaw" },
+  { code: "es", labelZh: "西班牙", labelEn: "Spain", timezone: "Europe/Madrid" },
+  { code: "it", labelZh: "意大利", labelEn: "Italy", timezone: "Europe/Rome" },
+  { code: "se", labelZh: "瑞典", labelEn: "Sweden", timezone: "Europe/Stockholm" },
+  { code: "ch", labelZh: "瑞士", labelEn: "Switzerland", timezone: "Europe/Zurich" },
+  { code: "nz", labelZh: "新西兰", labelEn: "New Zealand", timezone: "Pacific/Auckland" },
+];
+
+export function timezoneSuggestionForCountry(code: string): string {
+  return VPNGATE_COUNTRIES.find((c) => c.code === code)?.timezone ?? "";
+}

@@ -536,6 +536,7 @@ impl AppManager {
       downloads: st.downloads.clone(),
       relay_state: st.relay_state.clone(),
       relay_vault_status: Some(st.relay_vault_status.clone()),
+      vpn_tunnels: self.vpn.statuses(),
     }
   }
 
@@ -977,6 +978,16 @@ impl AppManager {
   }
 
   fn normalized_proxy_key(acc: &MuseAccountRecord) -> String {
+    if let Some(network) = &acc.network {
+      if network.is_vpn() {
+        let vpn = network.vpn.as_ref();
+        return format!(
+          "vpn:{}:{}",
+          vpn.map(|v| v.country.as_str()).unwrap_or(""),
+          vpn.and_then(|v| v.last_good_server.as_deref()).unwrap_or("")
+        );
+      }
+    }
     acc
       .proxy_url
       .as_deref()
@@ -1204,6 +1215,10 @@ impl AppManager {
 
   /// 组合账号 WebView2 的启动参数，确保代理参数、GPU 渲染模式与默认禁用项同时生效
   fn build_account_browser_args_with_gpu(proxy: Option<&Url>, gpu_mode: &str) -> String {
+    Self::build_account_browser_args_vpn(proxy, gpu_mode, false)
+  }
+
+  fn build_account_browser_args_vpn(proxy: Option<&Url>, gpu_mode: &str, vpn: bool) -> String {
     let mut args = String::from(
       "--disable-popup-blocking --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
     );
@@ -1216,6 +1231,10 @@ impl AppManager {
       args.push(' ');
       args.push_str(&proxy_arg);
       args.push_str(" --force-webrtc-ip-handling-policy=disable_non_proxied_udp");
+      if vpn {
+        // QUIC/UDP must never bypass the tunnel proxy (Ruthven/Mei gate).
+        args.push_str(" --disable-quic");
+      }
     }
     args
   }
@@ -1231,7 +1250,7 @@ impl AppManager {
     account_id: &str,
     foreground: bool,
   ) -> Result<String, String> {
-    let (existing_label, acc, profile_dir, sidebar_collapsed, mini_mode, measured_layout, saved_gpu_mode) = {
+    let (existing_label, acc, profile_dir, sidebar_collapsed, mini_mode, measured_layout, saved_gpu_mode, vpn_consent) = {
       let mut st = self.inner.lock().await;
       let acc = st
         .store
@@ -1240,13 +1259,27 @@ impl AppManager {
         .find(|a| a.id == account_id)
         .cloned()
         .ok_or_else(|| "账号不存在".to_string())?;
-      if let Some(entry) = st.warm_pool.get_mut(account_id) {
-        entry.last_used_ms = now_ms();
-        let lbl = entry.webview_label.clone();
-        if foreground {
-          Self::apply_layout_locked(app, &mut st);
+      let acc_is_vpn = acc.network.as_ref().map(|n| n.is_vpn()).unwrap_or(false);
+      if st.warm_pool.contains_key(account_id) {
+        if acc_is_vpn && !self.vpn.is_alive(account_id) {
+          // Tunnel died while warm: evict the view and fall through to
+          // a fresh tunnel+view. The dead loopback proxy already kept
+          // traffic fail-closed; never reuse the view direct.
+          if let Some(rem) = st.warm_pool.remove(account_id) {
+            if let Some(wv) = app.get_webview(&rem.webview_label) {
+              let _ = wv.close();
+            }
+          }
+          self.vpn.stop_account(account_id);
+        } else {
+          let entry = st.warm_pool.get_mut(account_id).unwrap();
+          entry.last_used_ms = now_ms();
+          let lbl = entry.webview_label.clone();
+          if foreground {
+            Self::apply_layout_locked(app, &mut st);
+          }
+          return Ok(lbl);
         }
-        return Ok(lbl);
       }
       Self::release_same_proxy_peers_locked(app, &mut st, account_id, true);
       while st.warm_pool.len() >= MAX_WARM_VIEWS {
@@ -1278,6 +1311,7 @@ impl AppManager {
         st.mini_mode,
         st.measured_layout,
         st.store.settings.windows_gpu_mode.clone(),
+        st.store.settings.vpn_engine_consent,
       )
     };
     let _ = existing_label;
@@ -1289,10 +1323,67 @@ impl AppManager {
     let (left_w, top_inset, stage_w, stage_h) =
       Self::stage_bounds_for_window(app, sidebar_collapsed, mini_mode, measured_layout);
 
+    // Per-account VPN: start/reuse this account's tunnel first and feed
+    // its authenticated loopback SOCKS5 into the existing relay path.
+    // Any failure records an actionable account error and the view does
+    // not open — never a direct fallback.
+    let network = acc
+      .network
+      .clone()
+      .unwrap_or_default()
+      .normalized(acc.proxy_url.as_deref());
+    let is_vpn_account = network.is_vpn();
+    let mut vpn_proxy_input: Option<String> = None;
+    if is_vpn_account {
+      match self.vpn.start_account(vpn_consent, &acc.id, &network).await {
+        Ok(info) => {
+          {
+            let mut st = self.inner.lock().await;
+            if let Some(record) = st.store.accounts.iter_mut().find(|a| a.id == acc.id) {
+              if let Some(vpn) = record.network.as_mut().and_then(|n| n.vpn.as_mut()) {
+                vpn.last_good_server = Some(info.server_ip.clone());
+              }
+            }
+            if info.exit_changed {
+              st.notice = Some(format!(
+                "VPN 出口已切换：{}（{}）· 出口 IP {}",
+                info.country.to_ascii_uppercase(),
+                info.server_ip,
+                info.exit_ip
+              ));
+            }
+            st.account_errors.remove(&acc.id);
+            save_store_atomic(&st.store, &st.store_path);
+          }
+          vpn_proxy_input = Some(info.proxy_url);
+        }
+        Err(message) => {
+          let mut st = self.inner.lock().await;
+          st.account_errors.insert(acc.id.clone(), message.clone());
+          st.notice = Some(message.clone());
+          drop(st);
+          self.emit_snapshot(app).await;
+          return Err(message);
+        }
+      }
+    } else if network.mode != "system" && network.mode != "custom_proxy" {
+      let message = "账号网络模式不受支持（已阻止直连）".to_string();
+      let mut st = self.inner.lock().await;
+      st.account_errors.insert(acc.id.clone(), message.clone());
+      drop(st);
+      self.emit_snapshot(app).await;
+      return Err(message);
+    }
+    let proxy_input: Option<String> = if is_vpn_account {
+      vpn_proxy_input
+    } else {
+      acc.proxy_url.clone()
+    };
+
     // 在创建 WebviewBuilder 前先解析并启动/复用本地代理中转；
     // wry v0.58 在显式传入 additional_browser_args 时会跳过自动拼接 proxy_url 生成的 --proxy-server。
     let resolved_proxy: Option<Url> = if let Some(px) =
-      acc.proxy_url.as_deref().filter(|s| !s.trim().is_empty())
+      proxy_input.as_deref().filter(|s| !s.trim().is_empty())
     {
       // 带认证的 SOCKS5/HTTP 代理无法被 WebView2 直接使用；
       // 经由本地无认证回环中转服务完成上游认证（见 proxy_relay.rs）。
@@ -1325,10 +1416,16 @@ impl AppManager {
                 format!("socks5://127.0.0.1:{port}")
               }
               Err(err) => {
-                return Err(format!(
-                  "代理中继启动失败（已阻止直连）：{:?}",
-                  err.kind()
-                ));
+                let message = format!("代理中继启动失败（已阻止直连）：{:?}", err.kind());
+                if is_vpn_account {
+                  self.vpn.stop_account(&acc.id);
+                  let mut st = self.inner.lock().await;
+                  st.account_errors.insert(acc.id.clone(), message.clone());
+                  st.notice = Some(message.clone());
+                  drop(st);
+                  self.emit_snapshot(app).await;
+                }
+                return Err(message);
               }
             },
           }
@@ -1349,7 +1446,7 @@ impl AppManager {
     };
 
     let gpu_mode = Self::resolve_effective_gpu_mode(&saved_gpu_mode);
-    let browser_args = Self::build_account_browser_args_with_gpu(resolved_proxy.as_ref(), gpu_mode);
+    let browser_args = Self::build_account_browser_args_vpn(resolved_proxy.as_ref(), gpu_mode, is_vpn_account);
 
     let url = Url::parse("https://muse.ai/").unwrap();
     let mut builder = tauri::webview::WebviewBuilder::new(
@@ -1360,11 +1457,15 @@ impl AppManager {
     .data_directory(profile_dir)
     .focused(foreground)
     .additional_browser_args(&browser_args)
-    .on_new_window(|url, _features| {
+    .on_new_window(move |url, _features| {
       if Self::is_in_app_popup_url(&url) {
         tauri::webview::NewWindowResponse::Allow
       } else {
-        if is_safe_external_http_url(url.as_str()) {
+        // VPN accounts: external links must never silently open in the
+        // system browser (that would expose the real IP). Deny; the
+        // account settings warning explains this. Downloads stay in
+        // the account webview and therefore go through its proxy.
+        if !is_vpn_account && is_safe_external_http_url(url.as_str()) {
           let _ = open::that(url.as_str());
         }
         tauri::webview::NewWindowResponse::Deny
@@ -1406,13 +1507,19 @@ impl AppManager {
       }
     });
 
-    let wv = main_win
-      .add_child(
-        builder,
-        LogicalPosition::new(left_w, top_inset),
-        LogicalSize::new(stage_w, stage_h),
-      )
-      .map_err(|e| format!("创建账号视图失败：{e}"))?;
+    let wv = match main_win.add_child(
+      builder,
+      LogicalPosition::new(left_w, top_inset),
+      LogicalSize::new(stage_w, stage_h),
+    ) {
+      Ok(wv) => wv,
+      Err(e) => {
+        if is_vpn_account {
+          self.vpn.stop_account(&acc.id);
+        }
+        return Err(format!("创建账号视图失败：{e}"));
+      }
+    };
 
     // Windows WebView2: Chromium's DownloadRequestLimiter silently blocks the 2nd+
     // programmatic download in the same session when the MultipleAutomaticDownloads
@@ -1462,8 +1569,90 @@ impl AppManager {
       );
       Self::apply_layout_locked(app, &mut st);
     }
+    if is_vpn_account {
+      self.spawn_vpn_watchdog(app, &acc.id);
+    }
     self.emit_snapshot(app).await;
     Ok(label)
+  }
+
+  pub fn stop_vpn_tunnels(&self) {
+    self.vpn.stop_all();
+  }
+
+  /// Per-account tunnel watchdog: if sing-box dies mid-session, evict
+  /// the view and surface a manual-reconnect error (traffic already
+  /// stopped at the dead loopback proxy — never direct). Also stops
+  /// the tunnel when its view has been evicted for a while, covering
+  /// every warm-pool eviction path.
+  fn spawn_vpn_watchdog(self: &Arc<Self>, app: &AppHandle, account_id: &str) {
+    let generation = self
+      .vpn
+      .statuses()
+      .into_iter()
+      .find(|t| t.account_id == account_id)
+      .map(|t| (t.server_ip, t.started_at_ms));
+    let Some((server_ip, started_at_ms)) = generation else { return };
+    let mgr = Arc::clone(self);
+    let app = app.clone();
+    let account_id = account_id.to_string();
+    tauri::async_runtime::spawn(async move {
+      let mut missing_warm_checks = 0u32;
+      loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let current = mgr
+          .vpn
+          .statuses()
+          .into_iter()
+          .find(|t| t.account_id == account_id);
+        match current {
+          Some(status) if status.server_ip == server_ip && status.started_at_ms == started_at_ms => {
+            let warm = mgr.inner.lock().await.warm_pool.contains_key(&account_id);
+            if warm {
+              missing_warm_checks = 0;
+            } else {
+              missing_warm_checks += 1;
+              if missing_warm_checks >= 3 {
+                mgr.vpn.stop_account(&account_id);
+                mgr.emit_snapshot(&app).await;
+                return;
+              }
+            }
+          }
+          Some(_) => return, // tunnel replaced; its own watchdog owns it now
+          None => {
+            // Tunnel gone while its view may still exist: fail closed.
+            mgr.vpn.mark_bad(&server_ip);
+            mgr.vpn.stop_account(&account_id);
+            {
+              let mut st = mgr.inner.lock().await;
+              let still_vpn = st
+                .store
+                .accounts
+                .iter()
+                .find(|a| a.id == account_id)
+                .map(|a| a.network.as_ref().map(|n| n.is_vpn()).unwrap_or(false))
+                .unwrap_or(false);
+              if !still_vpn {
+                return;
+              }
+              if let Some(rem) = st.warm_pool.remove(&account_id) {
+                if let Some(wv) = app.get_webview(&rem.webview_label) {
+                  let _ = wv.close();
+                }
+              }
+              let message =
+                "VPN 隧道已断开，账号视图已关闭（未直连）。请重新打开账号以手动重连。".to_string();
+              st.account_errors.insert(account_id.clone(), message.clone());
+              st.notice = Some(message);
+              Self::apply_layout_locked(&app, &mut st);
+            }
+            mgr.emit_snapshot(&app).await;
+            return;
+          }
+        }
+      }
+    });
   }
 
   fn handle_download_event(
@@ -2788,6 +2977,7 @@ impl AppManager {
                   }
                 }
                 st.store.accounts[idx].network = Some(next_network);
+                self.vpn.stop_account(&id);
                 needs_recreate = true;
               }
             }
@@ -2892,6 +3082,7 @@ impl AppManager {
           if let Some(relay) = st.proxy_relays.remove(&id) {
             relay.stop();
           }
+          self.vpn.stop_account(&id);
           st.notice = Some("已删除账号及其隔离数据目录".into());
           safe_profile_dir(&st.user_data_dir, &id)?
         };
@@ -3034,6 +3225,44 @@ impl AppManager {
         st.store.settings.vpn_engine_consent = false;
         save_store_atomic(&st.store, &st.store_path);
         Ok(serde_json::to_value(self.vpn.engine_status(false)).unwrap())
+      }
+
+      "testVpn" => {
+        let country = arg0.get("country").and_then(|v| v.as_str()).unwrap_or("");
+        let consent = self.inner.lock().await.store.settings.vpn_engine_consent;
+        let res = self.vpn.test_country(consent, country).await?;
+        Ok(serde_json::to_value(res).unwrap())
+      }
+
+      "reconnectVpn" => {
+        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        self.vpn.stop_account(&id);
+        {
+          let mut st = self.inner.lock().await;
+          if let Some(rem) = st.warm_pool.remove(&id) {
+            if let Some(wv) = app.get_webview(&rem.webview_label) {
+              let _ = wv.close();
+            }
+          }
+          st.account_errors.remove(&id);
+        }
+        let is_fg = self.inner.lock().await.active_account_id.as_deref() == Some(id.as_str());
+        self.ensure_account_view(app, &id, is_fg).await?;
+        Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
+      }
+
+      "resetVpnSticky" => {
+        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        {
+          let mut st = self.inner.lock().await;
+          if let Some(record) = st.store.accounts.iter_mut().find(|a| a.id == id) {
+            if let Some(vpn) = record.network.as_mut().and_then(|n| n.vpn.as_mut()) {
+              vpn.last_good_server = None;
+            }
+          }
+          st.notice = Some("已重置该账号的 VPN 粘性服务器，下次连接将重新选择".into());
+        }
+        Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
 
       "reloadActiveMuse" => {
@@ -10749,5 +10978,16 @@ mod tests {
 
     let ftp = Url::parse("ftp://127.0.0.1:21").unwrap();
     assert_eq!(AppManager::build_account_browser_args(Some(&ftp)), base);
+  }
+
+  #[test]
+  fn vpn_browser_args_disable_quic_and_non_proxied_webrtc() {
+    let socks = Url::parse("socks5://127.0.0.1:18080").unwrap();
+    let args = AppManager::build_account_browser_args_vpn(Some(&socks), "auto", true);
+    assert!(args.contains("--proxy-server=socks5://127.0.0.1:18080"));
+    assert!(args.contains("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
+    assert!(args.contains("--disable-quic"));
+    let plain = AppManager::build_account_browser_args_vpn(Some(&socks), "auto", false);
+    assert!(!plain.contains("--disable-quic"));
   }
 }

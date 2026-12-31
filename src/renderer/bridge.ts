@@ -23,6 +23,7 @@ import type {
   SyncImportSummary,
   AccountNetwork,
   VpnEngineStatus,
+  VpnTestResult,
   WebDavConfig,
   WebDavPushResult,
   WebDavTestResult,
@@ -93,6 +94,9 @@ export interface MuseDesktopApi {
   vpnEngineStatus: () => Promise<VpnEngineStatus>;
   installVpnEngine: (consent: boolean) => Promise<VpnEngineStatus>;
   removeVpnEngine: () => Promise<VpnEngineStatus>;
+  testVpn: (country: string) => Promise<VpnTestResult>;
+  reconnectVpn: (accountId: string) => Promise<ManagerSnapshot>;
+  resetVpnSticky: (accountId: string) => Promise<ManagerSnapshot>;
   reloadActiveMuse: () => Promise<void>;
   navigateActiveMuse: (action: "back" | "forward" | "home") => Promise<void>;
   copyActiveMuseUrl: (writeClipboard?: boolean) => Promise<{ url: string }>;
@@ -447,6 +451,9 @@ export function createNativeMuseApi(): MuseDesktopApi {
     vpnEngineStatus: () => invoke("vpnEngineStatus"),
     installVpnEngine: (consent) => invoke("installVpnEngine", { consent: Boolean(consent) }),
     removeVpnEngine: () => invoke("removeVpnEngine"),
+    testVpn: (country) => invoke("testVpn", { country }),
+    reconnectVpn: (accountId) => invoke("reconnectVpn", accountId),
+    resetVpnSticky: (accountId) => invoke("resetVpnSticky", accountId),
     reloadActiveMuse: () => invoke("reloadActiveMuse"),
     navigateActiveMuse: (action) => invoke("navigateActiveMuse", action),
     copyActiveMuseUrl: (writeClipboard) =>

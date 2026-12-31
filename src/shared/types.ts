@@ -557,6 +557,25 @@ export interface ProxyTestResult {
   exitIpError?: string | null;
 }
 
+export interface VpnTunnelStatus {
+  accountId: string;
+  country: string;
+  serverIp: string;
+  exitIp: string;
+  exitCountry: string | null;
+  startedAtMs: number;
+}
+
+export interface VpnTestResult {
+  ok: boolean;
+  country: string;
+  exitIp: string | null;
+  exitCountry: string | null;
+  serverIp: string | null;
+  latencyMs: number;
+  message: string;
+}
+
 export interface VpnEngineStatus {
   supported: boolean;
   installed: boolean;
@@ -654,4 +673,5 @@ export interface ManagerSnapshot {
   downloads?: DownloadItemRecord[];
   relayState?: RelayState;
   relayVaultStatus?: RelayVaultStatus;
+  vpnTunnels?: VpnTunnelStatus[];
 }

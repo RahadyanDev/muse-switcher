@@ -9,7 +9,7 @@
 //! were taken from that verified zip, so an installed engine can be
 //! re-hashed before every tunnel start without trusting the folder.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Read;
@@ -27,7 +27,7 @@ pub const SING_BOX_DLL_SHA256: &str =
 /// the pinned artifact, whatever the hash check would say later.
 const MAX_ZIP_BYTES: u64 = 96 * 1024 * 1024;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VpnEngineStatus {
   pub supported: bool,

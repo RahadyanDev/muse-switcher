@@ -1,8 +1,14 @@
 import qrcode from "qrcode-generator";
 import {
   COMMON_TIMEZONE_PRESETS,
+  customProxyNetwork,
   LOCAL_PROXY_PRESETS,
+  normalizeAccountNetwork,
   normalizeProxyInput,
+  systemNetwork,
+  timezoneSuggestionForCountry,
+  vpnGateNetwork,
+  VPNGATE_COUNTRIES,
 } from "../shared/account-network";
 import {
   GROUP_SCENARIO_TEMPLATES,
@@ -816,6 +822,8 @@ type ModalState =
       note: string;
       tags: string;
       proxyUrl: string;
+      /** "" = no VPN (system/custom proxy below); otherwise VPNGate country code. */
+      vpnCountry: string;
       timezone: string;
       cookieText: string;
       proxyTestMsg: string;
@@ -2943,6 +2951,15 @@ function renderAccountCard(
       <div class="acc-meta-row">
         ${acc.authState !== "logged_out" ? `<span class="badge ${expiry.tone}">${esc(expiry.text)}</span>` : `<span class="badge danger">未登录</span>`}
         ${(() => {
+          const net = normalizeAccountNetwork(acc.network, acc.proxyUrl);
+          if (net.mode !== "vpn") return "";
+          const tunnel = (snapshot?.vpnTunnels || []).find((t) => t.accountId === acc.id);
+          const cc = (net.vpn?.country || "").toUpperCase();
+          return tunnel
+            ? `<span class="badge ok" title="${esc(bi(`VPN Gate 服务器 ${tunnel.serverIp}`, `VPN Gate server ${tunnel.serverIp}`))}">VPN ${esc(cc)} · ${esc(tunnel.exitIp)}</span>`
+            : `<span class="badge muted">VPN ${esc(cc)}</span>`;
+        })()}
+        ${(() => {
           if (!acc.proxyUrl) return "";
           const normKey = normalizeProxyInput(acc.proxyUrl);
           const cached = allChecks[acc.id];
@@ -3412,6 +3429,17 @@ function renderAccountsStage(): string {
         </div>
         <span class="subbar-title">${esc(acc.alias)}</span>
         ${acc.proxyUrl ? `<span class="badge muted">${esc(maskProxyUrl(acc.proxyUrl))}</span>` : ""}
+        ${(() => {
+          const net = normalizeAccountNetwork(acc.network, acc.proxyUrl);
+          if (net.mode !== "vpn") return "";
+          const tunnel = (snapshot?.vpnTunnels || []).find((t) => t.accountId === acc.id);
+          const cc = (net.vpn?.country || "").toUpperCase();
+          const label = tunnel
+            ? `VPN ${cc} · ${tunnel.exitIp}${tunnel.exitCountry ? ` (${tunnel.exitCountry})` : ""}`
+            : `VPN ${cc} · ${bi("未连接", "offline")}`;
+          return `<span class="badge ${tunnel ? "ok" : "muted"}">${esc(label)}</span>
+            <button class="btn xs" id="btn-reconnect-vpn" title="${esc(bi("断开并重连该账号 VPN（视图将重建）", "Reconnect this account's VPN (view recreates)"))}">${ICO.refresh} ${bi("重连 VPN", "Reconnect VPN")}</button>`;
+        })()}
         ${(() => {
           const accErr = (snapshot.accountErrors || []).find((e) => e.accountId === acc.id);
           const isWarmCur = snapshot.warmAccountIds.includes(acc.id);
@@ -6724,6 +6752,32 @@ function renderModal(): string {
               <input id="m-acc-tags" class="input" placeholder="例如：主力, 调研, 免费备用" value="${esc(modal.tags)}" />
             </div>
             <div class="field">
+              <label>${bi("账号 VPN（仅封装该账号浏览器，不影响整机）", "Account VPN (encapsulates only this account's browser)")}</label>
+              ${(() => {
+                const win = snapshot?.platform === "win32";
+                const cur = modal.vpnCountry || "";
+                const known = VPNGATE_COUNTRIES.some((c) => c.code === cur);
+                return `
+                  <select id="m-acc-vpn-select" class="input" ${win ? "" : "disabled"}>
+                    <option value="" ${cur === "" ? "selected" : ""}>${bi("Off：不使用 VPN", "Off: no VPN")}</option>
+                    <option value="__custom_ovpn__" disabled>${bi("My VPN · 自定义 .ovpn 文件（即将支持）", "My VPN · custom .ovpn file (coming soon)")}</option>
+                    <optgroup label="${bi("VPN Gate（免费）· 自动选服务器", "VPN Gate (free) · auto-selected server")}">
+                      ${cur && !known ? `<option value="${esc(cur)}" selected>VPN Gate (free) · ${esc(cur.toUpperCase())}</option>` : ""}
+                      ${VPNGATE_COUNTRIES.map(
+                        (c) =>
+                          `<option value="${c.code}" ${cur === c.code ? "selected" : ""}>VPN Gate (free) · ${esc(pickLocaleField(c.labelZh, c.labelEn))} (${c.code})</option>`
+                      ).join("")}
+                    </optgroup>
+                  </select>
+                  ${win ? "" : `<div class="hint-text">${bi("账号 VPN 目前仅支持 Windows；此平台上 VPN 账号会被阻止打开（不会直连）。", "Account VPN is Windows-only for now; VPN accounts are blocked from opening here (never direct).")}</div>`}
+                  ${cur ? `<div class="hint-text" style="color:var(--warn)">${bi(
+                    "⚠️ VPN Gate 是志愿者运营的免费服务器：运营者能看到你访问了哪些站点（HTTPS 内容仍加密），出口 IP 也常被标记。请勿用于最重要的主账号。仅该账号浏览器走 VPN；中继/更新/MCP/WebDAV 等应用流量仍直连。外部链接不会在系统浏览器打开。首次使用需确认下载 sing-box 引擎（GPL-3.0，约 30MB，校验 SHA-256）。",
+                    "⚠️ VPN Gate servers are volunteer-run: operators can see which sites you visit (HTTPS content stays encrypted) and exits are often flagged. Do not use for your most important account. Only this account's browser uses the VPN; relay/updater/MCP/WebDAV app traffic stays direct. External links will not open in the system browser. First use asks to download the sing-box engine (GPL-3.0, ~30MB, SHA-256 verified)."
+                  )}</div>` : ""}
+                `;
+              })()}
+            </div>
+            <div class="field">
               <label>${bi("独立代理 / 本地 VPN 节点（选填，支持 HTTP / SOCKS5 或粘贴 ip:port:user:pass）", "Per-Account Proxy / Local VPN (optional; supports HTTP / SOCKS5 or ip:port:user:pass)")}</label>
               ${(() => {
                 const reused: string[] = [];
@@ -6742,7 +6796,7 @@ function renderModal(): string {
                   reused.includes(curPx);
                 const selectedVal = inPresets ? curPx : "__custom__";
                 return `
-                  <select id="m-acc-proxy-select" class="input" style="margin-bottom:6px">
+                  <select id="m-acc-proxy-select" class="input" style="margin-bottom:6px" ${modal.vpnCountry ? "disabled" : ""}>
                     <option value="" ${selectedVal === "" ? "selected" : ""}>${bi("跟随系统代理 / VPN（默认）", "Follow System Proxy / VPN (Default)")}</option>
                     ${
                       reused.length > 0
@@ -6767,7 +6821,7 @@ function renderModal(): string {
                 `;
               })()}
               <div class="field-row">
-                <input id="m-acc-proxy" class="input" placeholder="${bi("留空跟随系统，或填 socks5://user:pass@host:port / host:port:user:pass", "Leave blank for system, or paste socks5://user:pass@host:port / host:port:user:pass")}" value="${esc(modal.proxyUrl)}" />
+                <input id="m-acc-proxy" class="input" ${modal.vpnCountry ? "disabled" : ""} placeholder="${bi("留空跟随系统，或填 socks5://user:pass@host:port / host:port:user:pass", "Leave blank for system, or paste socks5://user:pass@host:port / host:port:user:pass")}" value="${esc(modal.proxyUrl)}" />
                 <button class="btn sm" id="btn-test-proxy">${bi("测试连接", "Test")}</button>
               </div>
               ${modal.proxyTestMsg ? `<div class="hint-text">${esc(modal.proxyTestMsg)}</div>` : ""}
@@ -8378,6 +8432,22 @@ function render(): void {
 
 // ------------------------------------------------------------------ Event Binding
 
+/** Explicit-consent gate for the sing-box download. Returns false when
+ * the user declines; throws on download/verification failure. */
+async function ensureVpnEngine(): Promise<boolean> {
+  const status = await api.vpnEngineStatus();
+  if (status.installed && status.verified && status.consent) return true;
+  const ok = confirm(
+    bi(
+      `首次使用账号 VPN 需要下载 sing-box ${status.version} 引擎（GPL-3.0 独立程序，约 30MB，来自 GitHub SagerNet/sing-box，下载后校验 SHA-256）。它只为该账号浏览器提供本地代理，可随时在账号设置中删除。确定下载吗？`,
+      `First VPN use downloads the sing-box ${status.version} engine (separate GPL-3.0 program, ~30MB from GitHub SagerNet/sing-box, SHA-256 verified). It only proxies this account's browser and can be deleted later. Download now?`
+    )
+  );
+  if (!ok) return false;
+  await api.installVpnEngine(true);
+  return true;
+}
+
 function openAddAccountModal(): Promise<void> {
   return openModal({
     kind: "account",
@@ -8387,6 +8457,7 @@ function openAddAccountModal(): Promise<void> {
     note: "",
     tags: "",
     proxyUrl: "",
+    vpnCountry: "",
     timezone: "",
     cookieText: "",
     proxyTestMsg: "",
@@ -9347,6 +9418,14 @@ function bindEvents(): void {
   document.getElementById("btn-open-pipeline")?.addEventListener("click", () => {
     void openModal({ kind: "pipeline" });
   });
+  document.getElementById("btn-reconnect-vpn")?.addEventListener("click", () => {
+    const acc = getActiveAccount();
+    if (!acc) return;
+    void runAction(
+      () => api.reconnectVpn(acc.id),
+      bi("VPN 已重连", "VPN reconnected")
+    );
+  });
   document.getElementById("btn-recover-active-container")?.addEventListener("click", () => {
     void runAction(() => api.reloadActiveMuse(), bi("正在自愈重载当前账号容器…", "Recovering active container…"));
   });
@@ -9363,6 +9442,8 @@ function bindEvents(): void {
         note: acc.note,
         tags: (acc.tags || []).join(", "),
         proxyUrl: acc.proxyUrl || "",
+        vpnCountry:
+          acc.network?.mode === "vpn" ? acc.network.vpn?.country || "" : "",
         timezone: acc.timezone || "",
         cookieText: "",
         proxyTestMsg: "",
@@ -9513,6 +9594,8 @@ function bindEvents(): void {
         note: acc.note,
         tags: (acc.tags || []).join(", "),
         proxyUrl: acc.proxyUrl || "",
+        vpnCountry:
+          acc.network?.mode === "vpn" ? acc.network.vpn?.country || "" : "",
         timezone: acc.timezone || "",
         cookieText: "",
         proxyTestMsg: "",
@@ -11525,6 +11608,18 @@ function bindEvents(): void {
       m.cookieText = (document.getElementById("m-acc-cookie") as HTMLTextAreaElement)?.value || "";
     };
 
+    const vpnSelectEl = document.getElementById("m-acc-vpn-select") as HTMLSelectElement | null;
+    vpnSelectEl?.addEventListener("change", () => {
+      syncAccountModalDraft();
+      m.vpnCountry = vpnSelectEl.value;
+      if (m.vpnCountry) {
+        const suggested = timezoneSuggestionForCountry(m.vpnCountry);
+        if (suggested && !m.timezone) m.timezone = suggested;
+      }
+      m.proxyTestMsg = "";
+      render();
+    });
+
     const proxyInputEl = document.getElementById("m-acc-proxy") as HTMLInputElement | null;
     const proxySelectEl = document.getElementById("m-acc-proxy-select") as HTMLSelectElement | null;
     proxySelectEl?.addEventListener("change", () => {
@@ -11576,6 +11671,27 @@ function bindEvents(): void {
 
     document.getElementById("btn-test-proxy")?.addEventListener("click", () => {
       syncAccountModalDraft();
+      if (m.vpnCountry) {
+        const country = m.vpnCountry;
+        m.proxyTestMsg = bi("正在连接 VPN Gate 并测速（最长约 35 秒）…", "Connecting to VPN Gate and testing (up to ~35s)…");
+        render();
+        void runAction(async () => {
+          if (!(await ensureVpnEngine())) {
+            if (modal === m) {
+              m.proxyTestMsg = bi("已取消下载 VPN 引擎，未测试。", "Engine download cancelled; not tested.");
+              render();
+            }
+            return;
+          }
+          const res = await api.testVpn(country);
+          if (modal !== m) return;
+          m.proxyTestMsg = res.ok
+            ? `${bi("VPN 连接正常", "VPN OK")} · ${bi("出口 IP", "Exit IP")} ${res.exitIp || "?"}${res.exitCountry ? ` (${res.exitCountry})` : ""} · ${res.latencyMs} ms`
+            : res.message;
+          render();
+        });
+        return;
+      }
       const proxy = m.proxyUrl;
       m.proxyTestMsg = bi("正在测速…", "Testing…");
       render();
@@ -11616,6 +11732,59 @@ function bindEvents(): void {
       const proxyUrl = normalizeProxyInput(
         (document.getElementById("m-acc-proxy") as HTMLInputElement)?.value || ""
       );
+      const vpnCountry = m.vpnCountry || "";
+      const existingAcc = m.editingId
+        ? snapshot?.accounts.find((a) => a.id === m.editingId)
+        : undefined;
+      const network = vpnCountry
+        ? vpnGateNetwork(
+            vpnCountry,
+            existingAcc?.network?.mode === "vpn" &&
+              existingAcc.network.vpn?.country === vpnCountry
+              ? existingAcc.network.vpn.lastGoodServer
+              : null
+          )
+        : proxyUrl
+          ? customProxyNetwork()
+          : systemNetwork();
+      // Warm-account network change recreates the view: warn about drafts.
+      if (
+        m.editingId &&
+        snapshot?.warmAccountIds.includes(m.editingId) &&
+        JSON.stringify(normalizeAccountNetwork(existingAcc?.network, existingAcc?.proxyUrl)) !==
+          JSON.stringify(network)
+      ) {
+        const okRecreate = confirm(
+          bi(
+            "该账号正在运行，修改网络设置将关闭并重建其浏览器视图，未发送的草稿可能丢失。确定继续吗？",
+            "This account is running; changing its network will close and recreate its browser view and unsent drafts may be lost. Continue?"
+          )
+        );
+        if (!okRecreate) return;
+      }
+      // Same-VPN-exit warning: another account on the same country+sticky
+      // server, or a live tunnel with the same exit IP.
+      if (vpnCountry && snapshot) {
+        const peers = snapshot.accounts.filter((a) => {
+          if (a.id === m.editingId) return false;
+          const other = normalizeAccountNetwork(a.network, a.proxyUrl);
+          return (
+            other.mode === "vpn" &&
+            other.vpn?.country === vpnCountry &&
+            Boolean(other.vpn?.lastGoodServer) &&
+            other.vpn?.lastGoodServer === network.vpn?.lastGoodServer
+          );
+        });
+        if (peers.length > 0) {
+          const okShare = confirm(
+            bi(
+              `账号「${peers.map((a) => a.alias).join("、")}」已使用相同 VPN 服务器/出口，多号同出口可能增加风控风险。确定继续保存吗？`,
+              `Account(s) "${peers.map((a) => a.alias).join(", ")}" already use the same VPN server/exit; sharing an exit may increase risk. Save anyway?`
+            )
+          );
+          if (!okShare) return;
+        }
+      }
       const tzSelVal = (document.getElementById("m-acc-tz-select") as HTMLSelectElement | null)?.value;
       const tzRaw =
         tzSelVal !== undefined && tzSelVal !== "__custom__"
@@ -11679,6 +11848,10 @@ function bindEvents(): void {
         }
       }
       void runAction(async () => {
+        if (vpnCountry && !(await ensureVpnEngine())) {
+          showToast(bi("已取消下载 VPN 引擎，未保存。", "Engine download cancelled; not saved."), true);
+          return;
+        }
         const prevIds = new Set((snapshot?.accounts || []).map((a) => a.id));
         let savedSnap: ManagerSnapshot | null = null;
         if (m.editingId) {
@@ -11688,12 +11861,21 @@ function bindEvents(): void {
             email: emailEl ? (email || null) : undefined,
             note,
             tags,
-            proxyUrl: proxyUrl || null,
+            proxyUrl: vpnCountry ? null : proxyUrl || null,
+            network,
             timezone: timezone || null,
             cookieText: cookieText || undefined,
           });
         } else {
-          savedSnap = await api.createAccount({ alias, note, tags, proxyUrl, timezone, cookieText });
+          savedSnap = await api.createAccount({
+            alias,
+            note,
+            tags,
+            proxyUrl: vpnCountry ? "" : proxyUrl,
+            network,
+            timezone,
+            cookieText,
+          });
         }
         const savedId =
           m.editingId ||
