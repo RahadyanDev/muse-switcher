@@ -28,6 +28,7 @@ use crate::muse_scripts;
 use crate::proxy_relay::{parse_authenticated_upstream, ProxyRelay};
 use crate::relay_vault;
 use crate::updater::{download_and_launch_windows_installer, fetch_latest_github_release};
+use crate::vpn::{AccountNetwork, VpnManager};
 use tauri_plugin_notification::NotificationExt;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -145,6 +146,7 @@ pub struct AppManager {
   download_tracker: std::sync::Mutex<DownloadTracker>,
   relay_media_cache: std::sync::Mutex<HashMap<String, String>>,
   layout_watchdog_seq: std::sync::atomic::AtomicU64,
+  vpn: Arc<VpnManager>,
 }
 
 fn is_safe_account_id(id: &str) -> bool {
@@ -248,6 +250,7 @@ impl AppManager {
       download_tracker: std::sync::Mutex::new(DownloadTracker::default()),
       relay_media_cache: std::sync::Mutex::new(HashMap::new()),
       layout_watchdog_seq: std::sync::atomic::AtomicU64::new(0),
+      vpn: Arc::new(VpnManager::new(&base)),
       inner: Mutex::new(InnerState {
         user_data_dir: base,
         store_path,
@@ -2619,7 +2622,18 @@ impl AppManager {
       "createAccount" => {
         let raw_alias = arg0.get("alias").and_then(|v| v.as_str()).unwrap_or("").trim();
         let note = arg0.get("note").and_then(|v| v.as_str()).unwrap_or("").chars().take(120).collect::<String>();
-        let proxy_url = normalize_account_proxy(arg0.get("proxyUrl").and_then(|v| v.as_str()))?;
+        let mut proxy_url = normalize_account_proxy(arg0.get("proxyUrl").and_then(|v| v.as_str()))?;
+        let network = match AccountNetwork::from_payload(arg0.get("network"), proxy_url.as_deref())? {
+          Some(n) => {
+            if n.mode != "custom_proxy" {
+              proxy_url = None;
+            }
+            Some(n)
+          }
+          None => Some(
+            AccountNetwork::default().normalized(proxy_url.as_deref()),
+          ),
+        };
         let timezone = arg0
           .get("timezone")
           .and_then(|v| v.as_str())
@@ -2659,6 +2673,7 @@ impl AppManager {
             created_at_ms: now_ms(),
             auto_alias: raw_alias.is_empty(),
             proxy_url,
+            network,
             timezone,
             avatar_url: None,
             quota_text: None,
@@ -2758,6 +2773,23 @@ impl AppManager {
               }
               st.store.accounts[idx].proxy_url = np;
               needs_recreate = true;
+            }
+          }
+          if arg0.get("network").is_some() {
+            let current_proxy = st.store.accounts[idx].proxy_url.clone();
+            if let Some(next_network) =
+              AccountNetwork::from_payload(arg0.get("network"), current_proxy.as_deref())?
+            {
+              if st.store.accounts[idx].network.as_ref() != Some(&next_network) {
+                if next_network.mode != "custom_proxy" && st.store.accounts[idx].proxy_url.is_some() {
+                  st.store.accounts[idx].proxy_url = None;
+                  if let Some(relay) = st.proxy_relays.remove(&id) {
+                    relay.stop();
+                  }
+                }
+                st.store.accounts[idx].network = Some(next_network);
+                needs_recreate = true;
+              }
             }
           }
           if arg0.get("timezone").is_some() {
@@ -2976,6 +3008,32 @@ impl AppManager {
         let raw = arg0.as_str().unwrap_or("");
         let res = test_proxy_connection(raw).await;
         Ok(serde_json::to_value(res).unwrap())
+      }
+
+      "vpnEngineStatus" => {
+        let consent = self.inner.lock().await.store.settings.vpn_engine_consent;
+        Ok(serde_json::to_value(self.vpn.engine_status(consent)).unwrap())
+      }
+
+      "installVpnEngine" => {
+        // Consent must be explicit in this call, from a UI confirmation;
+        // it is then persisted so later tunnel starts do not re-ask.
+        let consent = arg0.get("consent").and_then(|v| v.as_bool()).unwrap_or(false);
+        let status = self.vpn.install_engine(consent).await?;
+        {
+          let mut st = self.inner.lock().await;
+          st.store.settings.vpn_engine_consent = true;
+          save_store_atomic(&st.store, &st.store_path);
+        }
+        Ok(serde_json::to_value(status).unwrap())
+      }
+
+      "removeVpnEngine" => {
+        self.vpn.remove_engine()?;
+        let mut st = self.inner.lock().await;
+        st.store.settings.vpn_engine_consent = false;
+        save_store_atomic(&st.store, &st.store_path);
+        Ok(serde_json::to_value(self.vpn.engine_status(false)).unwrap())
       }
 
       "reloadActiveMuse" => {
@@ -5202,6 +5260,7 @@ impl AppManager {
                 created_at_ms: item.saved_at,
                 auto_alias: false,
                 proxy_url: None,
+                network: Some(AccountNetwork::system()),
                 timezone: None,
                 avatar_url: None,
                 quota_text: None,
@@ -5516,6 +5575,18 @@ impl AppManager {
         if let Some(ex) = st.store.accounts.iter_mut().find(|a| a.id == acc.id) {
           if ex.email.is_none() { ex.email = acc.email; }
           if ex.proxy_url.is_none() { ex.proxy_url = acc.proxy_url; }
+          // Never drop a VPN selection in a merge: adopt the imported
+          // network only when the local account has none/system, and
+          // keep a local VPN selection over an imported system one.
+          let local_is_vpn = ex.network.as_ref().map(|n| n.is_vpn()).unwrap_or(false);
+          if !local_is_vpn {
+            if let Some(imported) = acc.network {
+              let imported = imported.normalized(ex.proxy_url.as_deref());
+              if imported.is_vpn() || ex.network.is_none() {
+                ex.network = Some(imported);
+              }
+            }
+          }
           if ex.timezone.is_none() { ex.timezone = acc.timezone; }
           s.updated_accounts += 1;
         } else {

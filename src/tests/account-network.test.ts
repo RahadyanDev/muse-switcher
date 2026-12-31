@@ -38,3 +38,62 @@ test("COMMON_TIMEZONE_PRESETS and LOCAL_PROXY_PRESETS have valid unique entries"
   assert.ok(tzVals.has("UTC"));
   assert.ok(LOCAL_PROXY_PRESETS.length >= 5);
 });
+
+import {
+  customProxyNetwork,
+  isSupportedVpnSelection,
+  isVpnNetwork,
+  normalizeAccountNetwork,
+  systemNetwork,
+  vpnGateNetwork,
+} from "../shared/account-network";
+
+test("normalizeAccountNetwork migrates legacy proxyUrl-only accounts", () => {
+  assert.deepEqual(normalizeAccountNetwork(undefined, null), systemNetwork());
+  assert.deepEqual(normalizeAccountNetwork(null, ""), systemNetwork());
+  assert.deepEqual(
+    normalizeAccountNetwork(undefined, "socks5://127.0.0.1:1080"),
+    customProxyNetwork()
+  );
+  // Stored system/custom modes stay consistent with the actual proxyUrl.
+  assert.deepEqual(normalizeAccountNetwork(systemNetwork(), "http://127.0.0.1:7890"), customProxyNetwork());
+  assert.deepEqual(normalizeAccountNetwork(customProxyNetwork(), null), systemNetwork());
+});
+
+test("normalizeAccountNetwork round-trips a VPNGate selection and strips secrets", () => {
+  const stored = {
+    version: 1,
+    mode: "vpn",
+    vpn: {
+      provider: "vpngate",
+      country: "JP",
+      lastGoodServer: "203.0.113.7",
+      username: "should-not-survive",
+      password: "should-not-survive",
+      rawConfig: "client\ndev tun",
+    },
+    credentials: { user: "x" },
+  };
+  const normalized = normalizeAccountNetwork(stored, "socks5://127.0.0.1:1080");
+  assert.deepEqual(normalized, vpnGateNetwork("jp", "203.0.113.7"));
+  assert.equal(JSON.stringify(normalized).includes("should-not-survive"), false);
+  assert.equal(isVpnNetwork(normalized), true);
+  assert.equal(isSupportedVpnSelection(normalized), true);
+  // Backup/sync round-trip through JSON keeps the field intact.
+  assert.deepEqual(
+    normalizeAccountNetwork(JSON.parse(JSON.stringify(normalized)), null),
+    normalized
+  );
+});
+
+test("normalizeAccountNetwork fails closed on unknown modes and bad values", () => {
+  const future = normalizeAccountNetwork({ version: 2, mode: "wireguard", vpn: { country: "jp" } }, null);
+  assert.equal(isVpnNetwork(future), true);
+  assert.equal(isSupportedVpnSelection(future), false);
+  const badCountry = normalizeAccountNetwork(
+    { version: 1, mode: "vpn", vpn: { provider: "vpngate", country: "japan", lastGoodServer: "not-an-ip" } },
+    null
+  );
+  assert.equal(isSupportedVpnSelection(badCountry), false);
+  assert.equal(badCountry.vpn?.lastGoodServer, null);
+});

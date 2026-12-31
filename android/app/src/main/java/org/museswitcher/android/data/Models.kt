@@ -37,6 +37,10 @@ data class AccountRecord(
     val pinned: Boolean = false,
     val timezone: String? = null,
     val proxyUrl: String? = null,
+    // Versioned per-account network selection (system/custom_proxy/vpn).
+    // Android preserves it verbatim so sync/backup round-trips never drop
+    // a VPN account back to system; VPN itself is Windows-only for now.
+    val network: JsonElement? = null,
     val avatarColor: String = "#0064E0",
     val createdAtMs: Long = System.currentTimeMillis(),
     val authState: String = "unknown", // "authenticated" | "ok" | "logged_out" | "unknown"
@@ -217,6 +221,7 @@ data class BackupAccountDto(
     val pinned: Boolean = false,
     val timezone: String? = null,
     val proxyUrl: String? = null,
+    val network: JsonElement? = null,
     val createdAtMs: Long = System.currentTimeMillis(),
     val authState: String = "unknown",
 )

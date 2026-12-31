@@ -25,6 +25,7 @@ Muse Switcher 是一款**完全开源、本地优先（Local-First）**的原生
 | 用户自行填写的单号代理（HTTP / HTTPS / SOCKS5） | 仅在用户为账号配置代理时 | 仅代理该账号的流量，鉴权信息仅保存在本地且不在报错日志中明文输出 |
 | 用户自行填写的 WebDAV 服务器 | 仅在用户主动触发备份/恢复时 | 数据先在本地用 **AES-256-GCM + PBKDF2-SHA256** 加密为 `.musebackup` 后再上传，服务端无法解密 |
 | 局域网 / 用户自建 E2EE 中继（Mobile Relay） | 仅在用户手动开启「手机互联」时 | 局域网直连不出外网；公网中继全程端到端 **AES-256-GCM** 加密，中继节点只转发密文、不接触明文与密钥 |
+| `github.com/SagerNet/sing-box` Releases（sing-box 1.14.10，GPL-3.0 独立程序） | 仅在用户首次为账号启用 VPN 并明确同意下载时（Windows） | 下载固定版本 VPN 引擎并校验 SHA-256；不发送账号信息。引擎以独立子进程运行，仅为该账号浏览器提供本地回环代理，可在账号设置中删除 |
 | 用户自行填写的第三方 API / MCP / Webhook | 仅在用户手动配置群聊外部模型、Muse Code 或自定义插件时 | 请求直连用户配置的目标端点，不经由 Muse Switcher 任何服务器 |
 
 > 说明：静态官网 `museswitcher.org` 仅使用无 Cookie 的 Cloudflare Web Analytics 统计页面访问量；**客户端软件内完全不含任何统计脚本**。
@@ -66,6 +67,7 @@ Muse Switcher is a **100% open-source, local-first** native multi-account client
 | User-configured per-account proxy (HTTP / HTTPS / SOCKS5) | Only when configured by the user | Routes that account's traffic through your chosen proxy; credentials stay local and are redacted from error messages |
 | User-configured WebDAV server | Only when you trigger WebDAV backup/restore | Backups are encrypted locally with **AES-256-GCM + PBKDF2-SHA256** (`.musebackup`) before upload; the server only sees ciphertext |
 | LAN / Self-hosted E2EE Relay (Mobile Relay) | Only when you enable Mobile Relay | LAN mode stays inside your local network; remote relay encrypts all payloads end-to-end with **AES-256-GCM** so the relay never sees plaintext or keys |
+| `github.com/SagerNet/sing-box` Releases (sing-box 1.14.10, separate GPL-3.0 program) | Only when you first enable per-account VPN and explicitly consent to the download (Windows) | Downloads the pinned VPN engine and verifies its SHA-256; no account data is sent. It runs as a separate child process providing a loopback proxy for that account's browser only, and can be deleted from account settings |
 | User-configured external API / MCP / Webhook endpoints | Only when configured for Group Chat BYOK, Muse Code, or custom plugins | Connects directly to the endpoint you specify, with no intermediary server operated by Muse Switcher |
 
 > Note: The static website `museswitcher.org` uses cookieless Cloudflare Web Analytics for page-view counts; **the desktop and mobile client apps contain zero analytics scripts**.

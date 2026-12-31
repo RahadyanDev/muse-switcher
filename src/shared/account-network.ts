@@ -99,3 +99,141 @@ export function normalizeProxyInput(raw: string): string {
 
   return trimmed;
 }
+
+// ---------------------------------------------------------------------------
+// Per-account network selection (versioned).
+//
+// `proxyUrl` on the account record stays custom-proxy-only. The network
+// field records which of the three modes the account uses so a VPN account
+// is never silently treated as "system proxy" by an older build, a backup
+// merge, or the macOS/Android apps (which preserve but do not run VPN yet).
+// Only provider/country/last-good-server are stored: never credentials and
+// never a raw VPN config, so the field is safe to sync and back up.
+// ---------------------------------------------------------------------------
+
+export type AccountNetworkMode = "system" | "custom_proxy" | "vpn";
+
+export interface AccountVpnSelection {
+  /** VPN provider id. Stage 1-2 only ships "vpngate". */
+  provider: string;
+  /** Lowercase ISO 3166-1 alpha-2 country code, e.g. "jp". */
+  country: string;
+  /** Last VPNGate server IP that worked for this account (sticky exit). */
+  lastGoodServer?: string | null;
+}
+
+export interface AccountNetwork {
+  version: 1;
+  mode: AccountNetworkMode;
+  vpn?: AccountVpnSelection | null;
+}
+
+export const ACCOUNT_NETWORK_VERSION = 1 as const;
+
+export function systemNetwork(): AccountNetwork {
+  return { version: ACCOUNT_NETWORK_VERSION, mode: "system", vpn: null };
+}
+
+export function customProxyNetwork(): AccountNetwork {
+  return { version: ACCOUNT_NETWORK_VERSION, mode: "custom_proxy", vpn: null };
+}
+
+export function vpnGateNetwork(country: string, lastGoodServer?: string | null): AccountNetwork {
+  return {
+    version: ACCOUNT_NETWORK_VERSION,
+    mode: "vpn",
+    vpn: {
+      provider: "vpngate",
+      country: sanitizeCountryCode(country),
+      lastGoodServer: sanitizeServerIp(lastGoodServer),
+    },
+  };
+}
+
+export function sanitizeCountryCode(raw: unknown): string {
+  const cc = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return /^[a-z]{2}$/.test(cc) ? cc : "";
+}
+
+export function sanitizeServerIp(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const ip = raw.trim();
+  // IPv4 only: VPNGate endpoints are IPv4 and the tunnel is IPv4-only.
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part) || Number(part) > 255) return null;
+  }
+  return ip;
+}
+
+function sanitizeProvider(raw: unknown): string {
+  const provider = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return /^[a-z0-9-]{1,32}$/.test(provider) ? provider : "";
+}
+
+/**
+ * Normalizes a stored/imported network value, migrating legacy accounts
+ * that only have `proxyUrl`. Unknown fields are stripped (so a synced
+ * record can never smuggle credentials or a raw config through this
+ * field). An unrecognized mode/provider is preserved as a VPN selection
+ * with an empty country rather than downgraded to system, so the runtime
+ * fails closed instead of opening the account direct.
+ */
+export function normalizeAccountNetwork(
+  raw: unknown,
+  proxyUrl?: string | null
+): AccountNetwork {
+  const hasProxy = typeof proxyUrl === "string" && proxyUrl.trim() !== "";
+  if (!raw || typeof raw !== "object") {
+    return hasProxy ? customProxyNetwork() : systemNetwork();
+  }
+  const record = raw as Record<string, unknown>;
+  const mode = typeof record.mode === "string" ? record.mode.trim().toLowerCase() : "";
+  if (mode === "system") {
+    return hasProxy ? customProxyNetwork() : systemNetwork();
+  }
+  if (mode === "custom_proxy") {
+    return hasProxy ? customProxyNetwork() : systemNetwork();
+  }
+  if (mode === "vpn" || mode !== "") {
+    const vpnRaw =
+      record.vpn && typeof record.vpn === "object"
+        ? (record.vpn as Record<string, unknown>)
+        : {};
+    if (mode !== "vpn") {
+      // A mode this build does not know (e.g. from a newer version) must
+      // fail closed at runtime, never be reinterpreted as VPNGate/system.
+      return {
+        version: ACCOUNT_NETWORK_VERSION,
+        mode: "vpn",
+        vpn: { provider: sanitizeProvider(mode) || "unsupported", country: "", lastGoodServer: null },
+      };
+    }
+    return {
+      version: ACCOUNT_NETWORK_VERSION,
+      mode: "vpn",
+      vpn: {
+        provider: sanitizeProvider(vpnRaw.provider) || "vpngate",
+        country: sanitizeCountryCode(vpnRaw.country),
+        lastGoodServer: sanitizeServerIp(vpnRaw.lastGoodServer),
+      },
+    };
+  }
+  return hasProxy ? customProxyNetwork() : systemNetwork();
+}
+
+export function isVpnNetwork(network: AccountNetwork | null | undefined): boolean {
+  return network?.mode === "vpn";
+}
+
+/** True when the selection can actually be started by this build. */
+export function isSupportedVpnSelection(
+  network: AccountNetwork | null | undefined
+): boolean {
+  return (
+    isVpnNetwork(network) &&
+    network?.vpn?.provider === "vpngate" &&
+    sanitizeCountryCode(network?.vpn?.country) !== ""
+  );
+}

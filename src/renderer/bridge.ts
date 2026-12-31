@@ -21,6 +21,8 @@ import type {
   ScheduledTaskItem,
   SkillScope,
   SyncImportSummary,
+  AccountNetwork,
+  VpnEngineStatus,
   WebDavConfig,
   WebDavPushResult,
   WebDavTestResult,
@@ -59,6 +61,7 @@ export interface MuseDesktopApi {
     alias?: string;
     note?: string;
     proxyUrl?: string;
+    network?: AccountNetwork;
     timezone?: string;
     cookieText?: string;
     tags?: string[];
@@ -71,6 +74,7 @@ export interface MuseDesktopApi {
     email?: string | null;
     note?: string;
     proxyUrl?: string | null;
+    network?: AccountNetwork | null;
     timezone?: string | null;
     cookieText?: string;
     tags?: string[];
@@ -86,6 +90,9 @@ export interface MuseDesktopApi {
     format: "json" | "netscape" | "header"
   ) => Promise<{ count: number; format: string }>;
   testProxy: (proxyUrl: string) => Promise<ProxyTestResult>;
+  vpnEngineStatus: () => Promise<VpnEngineStatus>;
+  installVpnEngine: (consent: boolean) => Promise<VpnEngineStatus>;
+  removeVpnEngine: () => Promise<VpnEngineStatus>;
   reloadActiveMuse: () => Promise<void>;
   navigateActiveMuse: (action: "back" | "forward" | "home") => Promise<void>;
   copyActiveMuseUrl: (writeClipboard?: boolean) => Promise<{ url: string }>;
@@ -437,6 +444,9 @@ export function createNativeMuseApi(): MuseDesktopApi {
     refreshAccountQuota: (accountId) => invoke("refreshAccountQuota", accountId ?? ""),
     copyAccountCookies: (accountId, format) => invoke("copyAccountCookies", accountId, format),
     testProxy: (proxyUrl) => invoke("testProxy", proxyUrl),
+    vpnEngineStatus: () => invoke("vpnEngineStatus"),
+    installVpnEngine: (consent) => invoke("installVpnEngine", { consent: Boolean(consent) }),
+    removeVpnEngine: () => invoke("removeVpnEngine"),
     reloadActiveMuse: () => invoke("reloadActiveMuse"),
     navigateActiveMuse: (action) => invoke("navigateActiveMuse", action),
     copyActiveMuseUrl: (writeClipboard) =>

@@ -14,6 +14,7 @@ mod relay;
 mod relay_vault;
 mod updater;
 mod usage;
+mod vpn;
 
 use manager::AppManager;
 use serde_json::Value;
