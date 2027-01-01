@@ -104,7 +104,21 @@ pub async fn fetch_gate_servers() -> Result<Vec<GateServer>, String> {
     .get(VPNGATE_API_URL)
     .send()
     .await
-    .map_err(|_| "无法获取 VPN Gate 服务器列表（网络错误）".to_string())?;
+    .map_err(|e| {
+      // Surface the transport detail (DNS/TLS/timeout) so a blocked or
+      // unreachable VPNGate is diagnosable instead of a bare "network
+      // error". The URL is public; nothing secret is in this error.
+      let kind = if e.is_timeout() {
+        "timeout"
+      } else if e.is_connect() {
+        "connect"
+      } else if e.is_request() {
+        "request"
+      } else {
+        "network"
+      };
+      format!("无法获取 VPN Gate 服务器列表（网络错误：{kind}）")
+    })?;
   if !resp.status().is_success() {
     return Err(format!("VPN Gate 服务器列表请求失败：HTTP {}", resp.status().as_u16()));
   }
