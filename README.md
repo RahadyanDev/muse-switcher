@@ -1,3 +1,5 @@
+> **RahadyanDev fork** — per-account VPN encapsulation (VPNGate by country, top-bar quick switch, session-preserving auto-reconnect, fail-closed) is in the [latest fork release](https://github.com/RahadyanDev/muse-switcher/releases/latest) and branch `vpn-per-account`. Fork of [lucaisgrowing/muse-switcher](https://github.com/lucaisgrowing/muse-switcher) by the original author; VPN work by **Made by Brudzewo Muse AI** for [RahadyanRizqy](https://github.com/RahadyanRizqy).
+
 <div align="center">
 
 # Muse Switcher
