@@ -1580,6 +1580,48 @@ impl AppManager {
     self.vpn.stop_all();
   }
 
+  /// Swap the account relay's upstream to a fresh tunnel and optionally
+  /// reload its view. The view (and its session/draft) is never closed:
+  /// the relay port the WebView points at stays bound the whole time, so
+  /// traffic fails closed while no tunnel is up instead of going direct.
+  async fn swap_vpn_upstream(&self, account_id: &str, proxy_url: &str) -> bool {
+    let Some(upstream) = parse_authenticated_upstream(proxy_url) else { return false };
+    let mut st = self.inner.lock().await;
+    match st.proxy_relays.get_mut(account_id) {
+      Some(relay) => { relay.swap_upstream(upstream, proxy_url.trim().to_string()); true }
+      None => false,
+    }
+  }
+
+  /// (Re)connect this account's VPN from its stored network selection,
+  /// preserving the warm view. Reloads the page only when asked (manual
+  /// switch/reconnect), never on automatic recovery.
+  async fn connect_vpn_preserving_view(&self, app: &AppHandle, account_id: &str, reload: bool) -> Result<crate::vpn::TunnelInfo, String> {
+    let (network, consent) = {
+      let st = self.inner.lock().await;
+      let acc = st.store.accounts.iter().find(|a| a.id == account_id).ok_or("账号不存在")?;
+      (acc.network.clone().unwrap_or_default().normalized(acc.proxy_url.as_deref()), st.store.settings.vpn_engine_consent)
+    };
+    let info = self.vpn.start_account(consent, account_id, &network).await?;
+    {
+      let mut st = self.inner.lock().await;
+      if let Some(record) = st.store.accounts.iter_mut().find(|a| a.id == account_id) {
+        if let Some(vpn) = record.network.as_mut().and_then(|n| n.vpn.as_mut()) {
+          vpn.last_good_server = Some(info.server_ip.clone());
+        }
+      }
+      st.account_errors.remove(account_id);
+      save_store_atomic(&st.store, &st.store_path);
+    }
+    if self.swap_vpn_upstream(account_id, &info.proxy_url).await && reload {
+      let label = { self.inner.lock().await.warm_pool.get(account_id).map(|e| e.webview_label.clone()) };
+      if let Some(label) = label {
+        if let Some(wv) = app.get_webview(&label) { let _ = wv.eval("location.reload();"); }
+      }
+    }
+    Ok(info)
+  }
+
   /// Per-account tunnel watchdog: if sing-box dies mid-session, evict
   /// the view and surface a manual-reconnect error (traffic already
   /// stopped at the dead loopback proxy — never direct). Also stops
@@ -1621,33 +1663,52 @@ impl AppManager {
           }
           Some(_) => return, // tunnel replaced; its own watchdog owns it now
           None => {
-            // Tunnel gone while its view may still exist: fail closed.
+            // Tunnel died mid-session: keep the view and session alive.
+            // The relay port stays bound with a dead upstream, so traffic
+            // fails closed (never direct) while we retry the same country
+            // a few times. No reload on recovery — the page resumes.
             mgr.vpn.mark_bad(&server_ip);
             mgr.vpn.stop_account(&account_id);
-            {
-              let mut st = mgr.inner.lock().await;
-              let still_vpn = st
-                .store
-                .accounts
-                .iter()
+            let still_vpn_warm = {
+              let st = mgr.inner.lock().await;
+              st.warm_pool.contains_key(&account_id) && st.store.accounts.iter()
                 .find(|a| a.id == account_id)
                 .map(|a| a.network.as_ref().map(|n| n.is_vpn()).unwrap_or(false))
-                .unwrap_or(false);
-              if !still_vpn {
-                return;
-              }
-              if let Some(rem) = st.warm_pool.remove(&account_id) {
-                if let Some(wv) = app.get_webview(&rem.webview_label) {
-                  let _ = wv.close();
-                }
-              }
-              let message =
-                "VPN 隧道已断开，账号视图已关闭（未直连）。请重新打开账号以手动重连。".to_string();
-              st.account_errors.insert(account_id.clone(), message.clone());
-              st.notice = Some(message);
-              Self::apply_layout_locked(&app, &mut st);
+                .unwrap_or(false)
+            };
+            if !still_vpn_warm { return; }
+            {
+              let mut st = mgr.inner.lock().await;
+              st.notice = Some("VPN 隧道已断开，正在自动重连（会话保留，未直连）…".into());
             }
             mgr.emit_snapshot(&app).await;
+            for (attempt, backoff) in [(1u32, 2u64), (2, 5), (3, 10)] {
+              tokio::time::sleep(Duration::from_secs(backoff)).await;
+              // User may have switched country/off meanwhile; then stop.
+              let current = mgr.vpn.statuses().into_iter().find(|t| t.account_id == account_id);
+              if current.is_some() { return; }
+              match mgr.connect_vpn_preserving_view(&app, &account_id, false).await {
+                Ok(info) => {
+                  {
+                    let mut st = mgr.inner.lock().await;
+                    st.notice = Some(format!("VPN 已自动重连：{} · 出口 IP {}（会话未中断）", info.country.to_ascii_uppercase(), info.exit_ip));
+                  }
+                  mgr.spawn_vpn_watchdog(&app, &account_id);
+                  mgr.emit_snapshot(&app).await;
+                  return;
+                }
+                Err(_) if attempt < 3 => continue,
+                Err(message) => {
+                  let mut st = mgr.inner.lock().await;
+                  let msg = format!("VPN 自动重连 3 次仍失败（会话保留，未直连）。请点顶部 VPN 按钮换一个国家。{message}");
+                  st.account_errors.insert(account_id.clone(), msg.clone());
+                  st.notice = Some(msg);
+                  drop(st);
+                  mgr.emit_snapshot(&app).await;
+                  return;
+                }
+              }
+            }
             return;
           }
         }
@@ -3237,18 +3298,87 @@ impl AppManager {
       "reconnectVpn" => {
         let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
         self.vpn.stop_account(&id);
-        {
+        match self.connect_vpn_preserving_view(app, &id, true).await {
+          Ok(info) => {
+            self.spawn_vpn_watchdog(app, &id);
+            let mut st = self.inner.lock().await;
+            st.notice = Some(format!("VPN 已重连：{} · 出口 IP {}", info.country.to_ascii_uppercase(), info.exit_ip));
+            drop(st);
+            Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
+          }
+          Err(message) => {
+            let mut st = self.inner.lock().await;
+            st.account_errors.insert(id.clone(), message.clone());
+            st.notice = Some(message.clone());
+            drop(st);
+            self.emit_snapshot(app).await;
+            Err(message)
+          }
+        }
+      }
+
+      "switchVpnCountry" => {
+        // Quick switch from the top-bar VPN button: no config dialog.
+        // country "" turns VPN off (view recreates direct, explicitly).
+        let id = arg0.get("accountId").and_then(|v| v.as_str()).ok_or("缺少账号 ID")?.to_string();
+        let country = arg0.get("country").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_lowercase();
+        let was_vpn = {
           let mut st = self.inner.lock().await;
-          if let Some(rem) = st.warm_pool.remove(&id) {
-            if let Some(wv) = app.get_webview(&rem.webview_label) {
-              let _ = wv.close();
+          let record = st.store.accounts.iter_mut().find(|a| a.id == id).ok_or("账号不存在")?;
+          let was = record.network.as_ref().map(|n| n.is_vpn()).unwrap_or(false);
+          record.network = Some(if country.is_empty() {
+            crate::vpn::AccountNetwork::system()
+          } else {
+            crate::vpn::AccountNetwork::vpngate(&country, None)
+          });
+          save_store_atomic(&st.store, &st.store_path);
+          was
+        };
+        if country.is_empty() {
+          self.vpn.stop_account(&id);
+          {
+            let mut st = self.inner.lock().await;
+            if let Some(rem) = st.warm_pool.remove(&id) {
+              if let Some(wv) = app.get_webview(&rem.webview_label) { let _ = wv.close(); }
+            }
+            if let Some(relay) = st.proxy_relays.remove(&id) { relay.stop(); }
+            st.notice = Some("VPN 已关闭，该账号改为直连".into());
+          }
+          let is_fg = self.inner.lock().await.active_account_id.as_deref() == Some(id.as_str());
+          self.ensure_account_view(app, &id, is_fg).await?;
+          return Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap());
+        }
+        if !was_vpn {
+          // View was created without a proxy arg; recreate it encapsulated.
+          let is_fg = self.inner.lock().await.active_account_id.as_deref() == Some(id.as_str());
+          {
+            let mut st = self.inner.lock().await;
+            if let Some(rem) = st.warm_pool.remove(&id) {
+              if let Some(wv) = app.get_webview(&rem.webview_label) { let _ = wv.close(); }
             }
           }
-          st.account_errors.remove(&id);
+          self.ensure_account_view(app, &id, is_fg).await?;
+          return Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap());
         }
-        let is_fg = self.inner.lock().await.active_account_id.as_deref() == Some(id.as_str());
-        self.ensure_account_view(app, &id, is_fg).await?;
-        Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
+        // Already encapsulated: swap tunnel under the live view, then reload.
+        match self.connect_vpn_preserving_view(app, &id, true).await {
+          Ok(info) => {
+            self.spawn_vpn_watchdog(app, &id);
+            let mut st = self.inner.lock().await;
+            st.notice = Some(format!("VPN 已切换：{} · 出口 IP {}", info.country.to_ascii_uppercase(), info.exit_ip));
+            drop(st);
+            Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
+          }
+          Err(message) => {
+            let mut st = self.inner.lock().await;
+            let msg = format!("VPN 切换失败（会话保留，未直连），请点顶部 VPN 按钮换一个国家。{message}");
+            st.account_errors.insert(id.clone(), msg.clone());
+            st.notice = Some(msg);
+            drop(st);
+            self.emit_snapshot(app).await;
+            Err(message)
+          }
+        }
       }
 
       "resetVpnSticky" => {

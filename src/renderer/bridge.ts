@@ -96,6 +96,7 @@ export interface MuseDesktopApi {
   removeVpnEngine: () => Promise<VpnEngineStatus>;
   testVpn: (country: string) => Promise<VpnTestResult>;
   reconnectVpn: (accountId: string) => Promise<ManagerSnapshot>;
+  switchVpnCountry: (accountId: string, country: string) => Promise<ManagerSnapshot>;
   resetVpnSticky: (accountId: string) => Promise<ManagerSnapshot>;
   reloadActiveMuse: () => Promise<void>;
   navigateActiveMuse: (action: "back" | "forward" | "home") => Promise<void>;
@@ -453,6 +454,7 @@ export function createNativeMuseApi(): MuseDesktopApi {
     removeVpnEngine: () => invoke("removeVpnEngine"),
     testVpn: (country) => invoke("testVpn", { country }),
     reconnectVpn: (accountId) => invoke("reconnectVpn", accountId),
+    switchVpnCountry: (accountId, country) => invoke("switchVpnCountry", { accountId, country }),
     resetVpnSticky: (accountId) => invoke("resetVpnSticky", accountId),
     reloadActiveMuse: () => invoke("reloadActiveMuse"),
     navigateActiveMuse: (action) => invoke("navigateActiveMuse", action),

@@ -3431,14 +3431,22 @@ function renderAccountsStage(): string {
         ${acc.proxyUrl ? `<span class="badge muted">${esc(maskProxyUrl(acc.proxyUrl))}</span>` : ""}
         ${(() => {
           const net = normalizeAccountNetwork(acc.network, acc.proxyUrl);
-          if (net.mode !== "vpn") return "";
           const tunnel = (snapshot?.vpnTunnels || []).find((t) => t.accountId === acc.id);
           const cc = (net.vpn?.country || "").toUpperCase();
-          const label = tunnel
-            ? `VPN ${cc} · ${tunnel.exitIp}${tunnel.exitCountry ? ` (${tunnel.exitCountry})` : ""}`
-            : `VPN ${cc} · ${bi("未连接", "offline")}`;
-          return `<span class="badge ${tunnel ? "ok" : "muted"}">${esc(label)}</span>
-            <button class="btn xs" id="btn-reconnect-vpn" title="${esc(bi("断开并重连该账号 VPN（视图将重建）", "Reconnect this account's VPN (view recreates)"))}">${ICO.refresh} ${bi("重连 VPN", "Reconnect VPN")}</button>`;
+          const label = net.mode !== "vpn"
+            ? "VPN"
+            : tunnel
+              ? `VPN ${cc} · ${tunnel.exitIp}${tunnel.exitCountry ? ` (${tunnel.exitCountry})` : ""}`
+              : `VPN ${cc} · ${bi("未连接", "offline")}`;
+          const cur = net.mode === "vpn" ? (net.vpn?.country || "") : "";
+          return `<span class="vpn-menu-wrap">
+            <button class="badge clickable ${tunnel ? "ok" : "muted"}" id="btn-vpn-menu" title="${esc(bi("点击切换 VPN 国家（连接后自动刷新页面）", "Click to switch VPN country (page reloads after connecting)"))}">${esc(label)} ▾</button>
+            <div class="vpn-menu" id="vpn-menu" hidden>
+              <button class="vpn-menu-item ${cur === "" ? "active" : ""}" data-vpn-country="">${bi("关闭 VPN（直连）", "Off (direct)")}</button>
+              ${VPNGATE_COUNTRIES.map((c) => `<button class="vpn-menu-item ${cur === c.code ? "active" : ""}" data-vpn-country="${c.code}">${esc(bi(c.labelZh, c.labelEn))} (${c.code.toUpperCase()})</button>`).join("")}
+            </div>
+          </span>
+            ${net.mode === "vpn" ? `<button class="btn xs" id="btn-reconnect-vpn" title="${esc(bi("重连该账号 VPN（保留会话，连接后刷新）", "Reconnect this account's VPN (session kept, reloads after connecting)"))}">${ICO.refresh} ${bi("重连 VPN", "Reconnect VPN")}</button>` : ""}`;
         })()}
         ${(() => {
           const accErr = (snapshot.accountErrors || []).find((e) => e.accountId === acc.id);
@@ -9417,6 +9425,24 @@ function bindEvents(): void {
 
   document.getElementById("btn-open-pipeline")?.addEventListener("click", () => {
     void openModal({ kind: "pipeline" });
+  });
+  document.getElementById("btn-vpn-menu")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const menu = document.getElementById("vpn-menu");
+    if (menu) menu.hidden = !menu.hidden;
+  });
+  document.querySelectorAll<HTMLElement>("[data-vpn-country]").forEach((el) => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      const acc = getActiveAccount();
+      if (!acc) return;
+      const menu = document.getElementById("vpn-menu");
+      if (menu) menu.hidden = true;
+      void runAction(
+        () => api.switchVpnCountry(acc.id, el.dataset.vpnCountry || ""),
+        bi("VPN 已切换", "VPN switched")
+      );
+    };
   });
   document.getElementById("btn-reconnect-vpn")?.addEventListener("click", () => {
     const acc = getActiveAccount();
