@@ -95,8 +95,12 @@ pub fn parse_gate_csv(body: &str) -> Result<Vec<GateServer>, String> {
 
 pub async fn fetch_gate_servers() -> Result<Vec<GateServer>, String> {
   use futures_util::StreamExt;
+  // vpngate.net is an old IIS server whose TLS rustls refuses (curl /
+  // Schannel accepts it), so this one fetch uses the OS TLS stack.
   let client = reqwest::Client::builder()
     .timeout(Duration::from_secs(25))
+    .use_native_tls()
+    .http1_only()
     .user_agent("Mozilla/5.0")
     .build()
     .map_err(|_| "创建网络客户端失败".to_string())?;
