@@ -106,7 +106,8 @@ impl VpnEngine {
       .to_path_buf();
     fs::create_dir_all(&parent).map_err(|e| format!("创建 VPN 目录失败：{e}"))?;
     harden_dir_acl(&parent);
-    let tmp_zip = parent.join(format!("sing-box-{SING_BOX_VERSION}.zip.part"));
+    // Must keep the .zip extension: Expand-Archive refuses other names.
+    let tmp_zip = parent.join(format!("sing-box-{SING_BOX_VERSION}.download.zip"));
     let download = download_capped(SING_BOX_ZIP_URL, &tmp_zip).await;
     let zip_hash = match download {
       Ok(hash) => hash,
@@ -214,7 +215,7 @@ fn extract_zip_windows(zip: &Path, dest: &Path) -> Result<(), String> {
   {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let status = std::process::Command::new("powershell.exe")
+    let output = std::process::Command::new("powershell.exe")
       .args([
         "-NoProfile",
         "-NonInteractive",
@@ -224,12 +225,18 @@ fn extract_zip_windows(zip: &Path, dest: &Path) -> Result<(), String> {
       .env("MUSE_VPN_ZIP", zip)
       .env("MUSE_VPN_DEST", dest)
       .creation_flags(CREATE_NO_WINDOW)
-      .status()
+      .output()
       .map_err(|e| format!("解压 VPN 引擎失败：{e}"))?;
-    if status.success() {
+    if output.status.success() {
       Ok(())
     } else {
-      Err("解压 VPN 引擎失败".into())
+      let detail = String::from_utf8_lossy(&output.stderr);
+      let detail = detail.trim().lines().next().unwrap_or("").trim();
+      if detail.is_empty() {
+        Err("解压 VPN 引擎失败".into())
+      } else {
+        Err(format!("解压 VPN 引擎失败：{detail}"))
+      }
     }
   }
   #[cfg(not(windows))]
