@@ -1,3 +1,5 @@
+> **RahadyanDev fork** — per-account VPN encapsulation (VPNGate by country, top-bar quick switch, session-preserving auto-reconnect, fail-closed). Fork of [lucaisgrowing/muse-switcher](https://github.com/lucaisgrowing/muse-switcher) by the original author; VPN work by **Made by Brudzewo Muse AI** for [RahadyanRizqy](https://github.com/RahadyanRizqy). See [docs/vpn-per-account.md](./docs/vpn-per-account.md).
+
 <div align="center">
 
 # Muse Switcher
@@ -163,3 +165,7 @@ MIT License.
    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=lucaisgrowing/muse-switcher&type=Date" />
  </picture>
 </a>
+
+---
+
+Made by Brudzewo Muse AI
