@@ -99,3 +99,199 @@ export function normalizeProxyInput(raw: string): string {
 
   return trimmed;
 }
+
+// ---------------------------------------------------------------------------
+// Per-account network selection (versioned).
+//
+// `proxyUrl` on the account record stays custom-proxy-only. The network
+// field records which of the three modes the account uses so a VPN account
+// is never silently treated as "system proxy" by an older build, a backup
+// merge, or the macOS/Android apps (which preserve but do not run VPN yet).
+// Only provider/country/last-good-server are stored: never credentials and
+// never a raw VPN config, so the field is safe to sync and back up.
+// ---------------------------------------------------------------------------
+
+export type AccountNetworkMode = "system" | "custom_proxy" | "vpn";
+
+export interface AccountVpnSelection {
+  /** VPN provider id. Stage 1-2 only ships "vpngate". */
+  provider: string;
+  /** Lowercase ISO 3166-1 alpha-2 country code, e.g. "jp". */
+  country: string;
+  /** Last VPNGate server IP that worked for this account (sticky exit). */
+  lastGoodServer?: string | null;
+}
+
+export interface AccountNetwork {
+  version: 1;
+  mode: AccountNetworkMode;
+  vpn?: AccountVpnSelection | null;
+}
+
+export const ACCOUNT_NETWORK_VERSION = 1 as const;
+
+export function systemNetwork(): AccountNetwork {
+  return { version: ACCOUNT_NETWORK_VERSION, mode: "system", vpn: null };
+}
+
+export function customProxyNetwork(): AccountNetwork {
+  return { version: ACCOUNT_NETWORK_VERSION, mode: "custom_proxy", vpn: null };
+}
+
+export function vpnGateNetwork(country: string, lastGoodServer?: string | null): AccountNetwork {
+  return {
+    version: ACCOUNT_NETWORK_VERSION,
+    mode: "vpn",
+    vpn: {
+      provider: "vpngate",
+      country: sanitizeCountryCode(country),
+      lastGoodServer: sanitizeServerIp(lastGoodServer),
+    },
+  };
+}
+
+export function sanitizeCountryCode(raw: unknown): string {
+  const cc = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return /^[a-z]{2}$/.test(cc) ? cc : "";
+}
+
+export function sanitizeServerIp(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const ip = raw.trim();
+  // IPv4 only: VPNGate endpoints are IPv4 and the tunnel is IPv4-only.
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part) || Number(part) > 255) return null;
+  }
+  return ip;
+}
+
+function sanitizeProvider(raw: unknown): string {
+  const provider = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return /^[a-z0-9-]{1,32}$/.test(provider) ? provider : "";
+}
+
+/**
+ * Normalizes a stored/imported network value, migrating legacy accounts
+ * that only have `proxyUrl`. Unknown fields are stripped (so a synced
+ * record can never smuggle credentials or a raw config through this
+ * field). An unrecognized mode/provider is preserved as a VPN selection
+ * with an empty country rather than downgraded to system, so the runtime
+ * fails closed instead of opening the account direct.
+ */
+export function normalizeAccountNetwork(
+  raw: unknown,
+  proxyUrl?: string | null
+): AccountNetwork {
+  const hasProxy = typeof proxyUrl === "string" && proxyUrl.trim() !== "";
+  if (!raw || typeof raw !== "object") {
+    return hasProxy ? customProxyNetwork() : systemNetwork();
+  }
+  const record = raw as Record<string, unknown>;
+  const mode = typeof record.mode === "string" ? record.mode.trim().toLowerCase() : "";
+  if ("version" in record && record.version !== ACCOUNT_NETWORK_VERSION) {
+    // Written by a newer build: this build cannot know what its modes
+    // mean (even "system"), so fail closed as an unsupported VPN
+    // selection instead of downgrading it to system/VPNGate. The
+    // provider is forced to "unsupported" so re-normalizing the result
+    // can never turn it back into a startable VPNGate selection.
+    return {
+      version: ACCOUNT_NETWORK_VERSION,
+      mode: "vpn",
+      vpn: { provider: "unsupported", country: "", lastGoodServer: null },
+    };
+  }
+  if (mode === "system") {
+    return hasProxy ? customProxyNetwork() : systemNetwork();
+  }
+  if (mode === "custom_proxy") {
+    return hasProxy ? customProxyNetwork() : systemNetwork();
+  }
+  if (mode === "vpn" || mode !== "") {
+    const vpnRaw =
+      record.vpn && typeof record.vpn === "object"
+        ? (record.vpn as Record<string, unknown>)
+        : {};
+    if (mode !== "vpn") {
+      // A mode this build does not know (e.g. from a newer version) must
+      // fail closed at runtime, never be reinterpreted as VPNGate/system.
+      return {
+        version: ACCOUNT_NETWORK_VERSION,
+        mode: "vpn",
+        vpn: { provider: sanitizeProvider(mode) || "unsupported", country: "", lastGoodServer: null },
+      };
+    }
+    return {
+      version: ACCOUNT_NETWORK_VERSION,
+      mode: "vpn",
+      vpn: {
+        provider: sanitizeProvider(vpnRaw.provider) || "vpngate",
+        country: sanitizeCountryCode(vpnRaw.country),
+        lastGoodServer: sanitizeServerIp(vpnRaw.lastGoodServer),
+      },
+    };
+  }
+  return hasProxy ? customProxyNetwork() : systemNetwork();
+}
+
+export function isVpnNetwork(network: AccountNetwork | null | undefined): boolean {
+  return network?.mode === "vpn";
+}
+
+/** True when the selection can actually be started by this build. */
+export function isSupportedVpnSelection(
+  network: AccountNetwork | null | undefined
+): boolean {
+  return (
+    isVpnNetwork(network) &&
+    network?.vpn?.provider === "vpngate" &&
+    sanitizeCountryCode(network?.vpn?.country) !== ""
+  );
+}
+
+// ---------------------------------------------------------------------------
+// VPN Gate country choices for the Add/Edit Account dropdown. Availability
+// varies over time; picking a country with no live server fails closed
+// with an actionable error instead of opening direct.
+// ---------------------------------------------------------------------------
+
+export interface VpnGateCountry {
+  code: string;
+  labelZh: string;
+  labelEn: string;
+  timezone: string;
+}
+
+export const VPNGATE_COUNTRIES: readonly VpnGateCountry[] = [
+  { code: "jp", labelZh: "日本", labelEn: "Japan", timezone: "Asia/Tokyo" },
+  { code: "kr", labelZh: "韩国", labelEn: "South Korea", timezone: "Asia/Seoul" },
+  { code: "us", labelZh: "美国", labelEn: "United States", timezone: "America/Los_Angeles" },
+  { code: "gb", labelZh: "英国", labelEn: "United Kingdom", timezone: "Europe/London" },
+  { code: "de", labelZh: "德国", labelEn: "Germany", timezone: "Europe/Berlin" },
+  { code: "fr", labelZh: "法国", labelEn: "France", timezone: "Europe/Paris" },
+  { code: "nl", labelZh: "荷兰", labelEn: "Netherlands", timezone: "Europe/Amsterdam" },
+  { code: "ca", labelZh: "加拿大", labelEn: "Canada", timezone: "America/Toronto" },
+  { code: "au", labelZh: "澳大利亚", labelEn: "Australia", timezone: "Australia/Sydney" },
+  { code: "sg", labelZh: "新加坡", labelEn: "Singapore", timezone: "Asia/Singapore" },
+  { code: "hk", labelZh: "中国香港", labelEn: "Hong Kong", timezone: "Asia/Hong_Kong" },
+  { code: "tw", labelZh: "中国台湾", labelEn: "Taiwan", timezone: "Asia/Taipei" },
+  { code: "th", labelZh: "泰国", labelEn: "Thailand", timezone: "Asia/Bangkok" },
+  { code: "vn", labelZh: "越南", labelEn: "Vietnam", timezone: "Asia/Ho_Chi_Minh" },
+  { code: "my", labelZh: "马来西亚", labelEn: "Malaysia", timezone: "Asia/Kuala_Lumpur" },
+  { code: "id", labelZh: "印度尼西亚", labelEn: "Indonesia", timezone: "Asia/Jakarta" },
+  { code: "in", labelZh: "印度", labelEn: "India", timezone: "Asia/Kolkata" },
+  { code: "ph", labelZh: "菲律宾", labelEn: "Philippines", timezone: "Asia/Manila" },
+  { code: "br", labelZh: "巴西", labelEn: "Brazil", timezone: "America/Sao_Paulo" },
+  { code: "ro", labelZh: "罗马尼亚", labelEn: "Romania", timezone: "Europe/Bucharest" },
+  { code: "pl", labelZh: "波兰", labelEn: "Poland", timezone: "Europe/Warsaw" },
+  { code: "es", labelZh: "西班牙", labelEn: "Spain", timezone: "Europe/Madrid" },
+  { code: "it", labelZh: "意大利", labelEn: "Italy", timezone: "Europe/Rome" },
+  { code: "se", labelZh: "瑞典", labelEn: "Sweden", timezone: "Europe/Stockholm" },
+  { code: "ch", labelZh: "瑞士", labelEn: "Switzerland", timezone: "Europe/Zurich" },
+  { code: "nz", labelZh: "新西兰", labelEn: "New Zealand", timezone: "Pacific/Auckland" },
+];
+
+export function timezoneSuggestionForCountry(code: string): string {
+  return VPNGATE_COUNTRIES.find((c) => c.code === code)?.timezone ?? "";
+}

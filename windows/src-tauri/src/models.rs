@@ -1,3 +1,4 @@
+use crate::vpn::{AccountNetwork, VpnTunnelStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -38,6 +39,9 @@ pub struct MuseAccountRecord {
   #[serde(default)]
   pub auto_alias: bool,
   pub proxy_url: Option<String>,
+  /// Versioned network mode; proxy_url is custom-proxy-only.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub network: Option<AccountNetwork>,
   pub timezone: Option<String>,
   pub avatar_url: Option<String>,
   pub quota_text: Option<String>,
@@ -725,6 +729,9 @@ pub struct AppSettings {
   pub auto_check_updates: bool,
   #[serde(default)]
   pub auto_warmup_on_start: bool,
+  /// Explicit consent to download/run the sing-box VPN engine.
+  #[serde(default)]
+  pub vpn_engine_consent: bool,
   #[serde(default)]
   pub relay: RelayConfig,
   #[serde(default)]
@@ -781,6 +788,7 @@ impl Default for AppSettings {
       webdav: WebDavConfig::default(),
       auto_check_updates: true,
       auto_warmup_on_start: false,
+      vpn_engine_consent: false,
       relay: RelayConfig::default(),
       relay_vault: RelayVaultConfig::default(),
       local_bridge: LocalBridgeConfig::default(),
@@ -1123,6 +1131,8 @@ pub struct ManagerSnapshot {
   pub downloads: Vec<DownloadItemRecord>,
   pub relay_state: RelayState,
   pub relay_vault_status: Option<RelayVaultStatus>,
+  #[serde(default)]
+  pub vpn_tunnels: Vec<VpnTunnelStatus>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1592,6 +1602,14 @@ pub fn load_store(path: &Path) -> MuseStoreFile {
     pl.enabled = parsed.settings.auto_approve;
   }
   parsed.settings.relay_vault.normalize();
+  for acc in &mut parsed.accounts {
+    let network = acc
+      .network
+      .take()
+      .unwrap_or_default()
+      .normalized(acc.proxy_url.as_deref());
+    acc.network = Some(network);
+  }
   parsed
 }
 

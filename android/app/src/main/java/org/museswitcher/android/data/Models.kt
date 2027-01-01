@@ -9,6 +9,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNames
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 
 val MuseJson = Json {
     ignoreUnknownKeys = true
@@ -37,6 +42,10 @@ data class AccountRecord(
     val pinned: Boolean = false,
     val timezone: String? = null,
     val proxyUrl: String? = null,
+    // Versioned per-account network selection (system/custom_proxy/vpn).
+    // Android preserves it verbatim so sync/backup round-trips never drop
+    // a VPN account back to system; VPN itself is Windows-only for now.
+    val network: JsonElement? = null,
     val avatarColor: String = "#0064E0",
     val createdAtMs: Long = System.currentTimeMillis(),
     val authState: String = "unknown", // "authenticated" | "ok" | "logged_out" | "unknown"
@@ -49,6 +58,91 @@ data class AccountRecord(
         val clean = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         return "muse_acc_$clean"
     }
+}
+
+/**
+ * True when this account must not open on Android. Per-account VPN is
+ * Windows-only for now, so a VPN account synced/backed-up from Windows
+ * fails closed here (explicit unsupported message) instead of silently
+ * opening direct on the system network. The same applies to anything
+ * this build cannot interpret: an unknown mode, a record written by a
+ * newer version (whose "system" this build cannot trust), or a
+ * malformed network value. Only an absent field (legacy account) or a
+ * version-1 system/custom_proxy selection may open.
+ */
+fun AccountRecord.networkBlocksDirectOpen(): Boolean {
+    val raw = network ?: return false
+    if (raw is JsonNull) return false
+    val obj = raw as? JsonObject ?: return true
+    // intOrNull/contentOrNull also parse string primitives, so a
+    // malformed {"version":"1"} must not pass as version 1.
+    val versionPrim = obj["version"] as? JsonPrimitive
+    val version = if (versionPrim?.isString == false) versionPrim.intOrNull else null
+    val modePrim = obj["mode"] as? JsonPrimitive
+    val mode = if (modePrim?.isString == true) {
+        modePrim.contentOrNull?.trim()?.lowercase()
+    } else {
+        null
+    }
+    return !(version == 1 && (mode == "system" || mode == "custom_proxy"))
+}
+
+/** Backup/sync DTO; `network` is carried verbatim, never reinterpreted. */
+fun AccountRecord.toBackupAccountDto(): BackupAccountDto = BackupAccountDto(
+    id = id,
+    alias = alias,
+    email = email,
+    note = note,
+    tags = tags,
+    pinned = pinned,
+    timezone = timezone,
+    proxyUrl = proxyUrl,
+    network = network,
+    createdAtMs = createdAtMs,
+    authState = if (authState == "ok") "authenticated" else authState,
+)
+
+private fun normalizeBackupAuthState(raw: String): String = when (raw) {
+    "ok", "authenticated" -> "authenticated"
+    "logged_out" -> "logged_out"
+    else -> "unknown"
+}
+
+/** New account created from a backup/sync DTO, `network` verbatim. */
+fun BackupAccountDto.toAccountRecord(avatarColor: String): AccountRecord = AccountRecord(
+    id = id,
+    alias = alias,
+    email = email,
+    note = note,
+    tags = tags,
+    pinned = pinned,
+    timezone = timezone,
+    proxyUrl = proxyUrl,
+    network = network,
+    avatarColor = avatarColor,
+    createdAtMs = createdAtMs,
+    authState = normalizeBackupAuthState(authState),
+)
+
+/**
+ * Existing account merged with a backup/sync DTO. A DTO carrying a
+ * `network` value wins verbatim (including a deliberate change back to
+ * system made on Windows); a DTO without one (older backup) must not
+ * erase the stored selection and silently downgrade a VPN account.
+ */
+fun AccountRecord.mergedWithBackup(dto: BackupAccountDto): AccountRecord {
+    val normAuth = normalizeBackupAuthState(dto.authState)
+    return copy(
+        alias = dto.alias,
+        email = dto.email ?: email,
+        note = dto.note.ifBlank { note },
+        tags = dto.tags.ifEmpty { tags },
+        pinned = dto.pinned,
+        timezone = dto.timezone ?: timezone,
+        proxyUrl = dto.proxyUrl ?: proxyUrl,
+        network = dto.network ?: network,
+        authState = if (normAuth != "unknown") normAuth else authState,
+    )
 }
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -217,6 +311,7 @@ data class BackupAccountDto(
     val pinned: Boolean = false,
     val timezone: String? = null,
     val proxyUrl: String? = null,
+    val network: JsonElement? = null,
     val createdAtMs: Long = System.currentTimeMillis(),
     val authState: String = "unknown",
 )

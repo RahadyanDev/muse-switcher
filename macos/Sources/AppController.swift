@@ -1689,6 +1689,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
     clearBeforeImport: Bool = false
   ) async throws -> WarmMuseView {
     guard let acc = store.accounts.first(where: { $0.id == accountId }) else { throw AppError("账号不存在") }
+    // Per-account VPN is Windows-only for now. A VPN account synced from
+    // Windows must never silently open direct on macOS.
+    if acc.network?.blocksDirectOpen == true {
+      accountErrors[accountId] = "该账号已启用 VPN，macOS 暂不支持（已阻止直连）。请在 Windows 上打开，或在账号设置中改回系统/自定义代理。"
+      emitSnapshot()
+      throw AppError("VPN accounts are not supported on macOS yet (direct connection blocked)")
+    }
     if let existing = warmPool[accountId], initialCookies == nil {
       existing.lastUsedMs = nowMs()
       if foreground { releaseSameProxyPeers(for: acc, reservingNewSlot: false) }
@@ -2385,6 +2392,48 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
     return candidates.min { a, b in score(a) < score(b) }
   }
 
+  /// Parses the renderer's network payload, stripping anything beyond
+  /// provider/country/last-good-server. Unknown modes stay VPN-shaped so
+  /// they fail closed in ensureAccountView instead of going direct.
+  private static func parseAccountNetwork(_ raw: Any?, proxyUrl: String?) -> AccountNetwork {
+    let hasProxy = !(proxyUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    guard let dict = raw as? [String: Any],
+          let mode = (dict["mode"] as? String)?.lowercased() else {
+      return AccountNetwork(version: 1, mode: hasProxy ? "custom_proxy" : "system", vpn: nil)
+    }
+    // A selection written by a newer build fails closed instead of
+    // being reinterpreted (even "system") by this build.
+    if let version = dict["version"] as? Int, version != 1 {
+      return AccountNetwork(
+        version: version, mode: "vpn",
+        vpn: AccountVpnSelection(provider: "unsupported", country: "", lastGoodServer: nil)
+      )
+    }
+    switch mode {
+    case "system":
+      return AccountNetwork(version: 1, mode: hasProxy ? "custom_proxy" : "system", vpn: nil)
+    case "custom_proxy":
+      return AccountNetwork(version: 1, mode: hasProxy ? "custom_proxy" : "system", vpn: nil)
+    case "vpn":
+      let vpn = dict["vpn"] as? [String: Any] ?? [:]
+      let provider = ((vpn["provider"] as? String) ?? "vpngate").lowercased()
+      let country = ((vpn["country"] as? String) ?? "").lowercased()
+      return AccountNetwork(
+        version: 1, mode: "vpn",
+        vpn: AccountVpnSelection(
+          provider: provider.isEmpty ? "vpngate" : String(provider.prefix(32)),
+          country: country.count == 2 ? country : "",
+          lastGoodServer: vpn["lastGoodServer"] as? String
+        )
+      )
+    default:
+      return AccountNetwork(
+        version: 1, mode: "vpn",
+        vpn: AccountVpnSelection(provider: String(mode.prefix(32)), country: "", lastGoodServer: nil)
+      )
+    }
+  }
+
   private func normalizeTags(_ raw: Any?) -> [String] {
     var list: [String] = []
     if let arr = raw as? [String] {
@@ -2712,10 +2761,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
       let exp = cookies.isEmpty ? CookieExpirySummary(expiresAtMs: nil, sessionOnly: false) : summarizeCookieExpiry(cookies)
       let tags = normalizeTags(p["tags"])
       let pinned = (p["pinned"] as? Bool) ?? false
+      let network = Self.parseAccountNetwork(p["network"], proxyUrl: proxy)
       let rec = MuseAccountRecord(
         id: id, alias: alias, email: emailHint, displayName: nil,
         note: String(((p["note"] as? String) ?? "").prefix(120)),
-        createdAtMs: nowMs(), autoAlias: autoAlias, proxyUrl: proxy,
+        createdAtMs: nowMs(), autoAlias: autoAlias, proxyUrl: network.mode == "custom_proxy" ? proxy : nil,
+        network: network,
         timezone: tz.isEmpty ? nil : tz, avatarUrl: nil, quotaText: nil, quotaPercent: nil, quotaDetail: nil,
         authState: cookies.isEmpty ? "unknown" : "authenticated",
         cookieExpiresAtMs: exp.expiresAtMs, cookieSessionOnly: exp.sessionOnly, lastSyncedAtMs: nil,
@@ -2767,6 +2818,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
       if p.keys.contains("proxyUrl") {
         let np = try normalizeAccountProxy(p["proxyUrl"] as? String)
         if store.accounts[idx].proxyUrl != np { store.accounts[idx].proxyUrl = np; needsRecreate = true }
+      }
+      if p.keys.contains("network") {
+        let next = Self.parseAccountNetwork(p["network"], proxyUrl: store.accounts[idx].proxyUrl)
+        if store.accounts[idx].network != next {
+          store.accounts[idx].network = next
+          if next.mode != "custom_proxy" { store.accounts[idx].proxyUrl = nil }
+          needsRecreate = true
+        }
       }
       if p.keys.contains("timezone") {
         let ntz = ((p["timezone"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

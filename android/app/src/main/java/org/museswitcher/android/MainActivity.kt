@@ -39,7 +39,6 @@ import org.museswitcher.android.data.AccountRecord
 import org.museswitcher.android.data.AccountRouting
 import org.museswitcher.android.data.AccountStore
 import org.museswitcher.android.data.AppSettings
-import org.museswitcher.android.data.BackupAccountDto
 import org.museswitcher.android.data.BackupCrypto
 import org.museswitcher.android.data.BackupPayload
 import org.museswitcher.android.data.CookieParser
@@ -47,6 +46,9 @@ import org.museswitcher.android.data.CookieSpec
 import org.museswitcher.android.data.DesktopBackupCollections
 import org.museswitcher.android.data.MuseNotificationHelper
 import org.museswitcher.android.data.PersistedAppState
+import org.museswitcher.android.data.mergedWithBackup
+import org.museswitcher.android.data.toAccountRecord
+import org.museswitcher.android.data.toBackupAccountDto
 import org.museswitcher.android.data.QuickPromptRecord
 import org.museswitcher.android.data.ReleaseUpdateInfo
 import org.museswitcher.android.data.UpdateInstaller
@@ -815,20 +817,9 @@ class MainActivity : ComponentActivity() {
         return BackupPayload(
             version = 1,
             exportedAtMs = System.currentTimeMillis(),
-            accounts = appState.accounts.map {
-                BackupAccountDto(
-                    id = it.id,
-                    alias = it.alias,
-                    email = it.email,
-                    note = it.note,
-                    tags = it.tags,
-                    pinned = it.pinned,
-                    timezone = it.timezone,
-                    proxyUrl = it.proxyUrl,
-                    createdAtMs = it.createdAtMs,
-                    authState = if (it.authState == "ok") "authenticated" else it.authState,
-                )
-            },
+            // toBackupAccountDto carries the versioned `network` field
+            // verbatim so a VPN account never round-trips back to system.
+            accounts = appState.accounts.map { it.toBackupAccountDto() },
             accountCookies = cookiesMap,
             quickPrompts = appState.settings.quickPrompts,
             groupChats = dc.groupChats,
@@ -847,39 +838,15 @@ class MainActivity : ComponentActivity() {
         var cookieAccounts = 0
 
         for (dto in payload.accounts) {
-            val normAuth = when (dto.authState) {
-                "ok", "authenticated" -> "authenticated"
-                "logged_out" -> "logged_out"
-                else -> "unknown"
-            }
             val existing = byId[dto.id]
+            // Both paths preserve `network` verbatim; an older DTO
+            // without the field must not erase a stored VPN selection.
             val merged = if (existing == null) {
                 added += 1
-                AccountRecord(
-                    id = dto.id,
-                    alias = dto.alias,
-                    email = dto.email,
-                    note = dto.note,
-                    tags = dto.tags,
-                    pinned = dto.pinned,
-                    timezone = dto.timezone,
-                    proxyUrl = dto.proxyUrl,
-                    avatarColor = AVATAR_PALETTE[(byId.size) % AVATAR_PALETTE.size],
-                    createdAtMs = dto.createdAtMs,
-                    authState = normAuth,
-                )
+                dto.toAccountRecord(AVATAR_PALETTE[(byId.size) % AVATAR_PALETTE.size])
             } else {
                 updated += 1
-                existing.copy(
-                    alias = dto.alias,
-                    email = dto.email ?: existing.email,
-                    note = dto.note.ifBlank { existing.note },
-                    tags = dto.tags.ifEmpty { existing.tags },
-                    pinned = dto.pinned,
-                    timezone = dto.timezone ?: existing.timezone,
-                    proxyUrl = dto.proxyUrl ?: existing.proxyUrl,
-                    authState = if (normAuth != "unknown") normAuth else existing.authState,
-                )
+                existing.mergedWithBackup(dto)
             }
             byId[merged.id] = merged
 
@@ -920,6 +887,9 @@ class MainActivity : ComponentActivity() {
                 desktopCollections = nextDc,
             )
         )
+        // An account that just became VPN/unsupported via sync must not
+        // keep a direct warm view running in the background.
+        webViewPool.evictNetworkBlockedAccounts(finalList)
         finalList.firstOrNull { it.id == nextActiveId }?.let { webViewPool.showAccount(it) }
         return AppLang.tr(
             uiLocale(),

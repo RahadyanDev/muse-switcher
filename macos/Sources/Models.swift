@@ -18,6 +18,31 @@ struct QuotaDetail: Codable, Equatable {
   var extraUsedPercent: Int?
 }
 
+/// Versioned per-account network selection. macOS preserves it (so sync /
+/// backup round-trips never drop a VPN account back to system proxy) but
+/// does not run VPN yet; VPN accounts fail closed instead of going direct.
+struct AccountVpnSelection: Codable, Equatable {
+  var provider: String
+  var country: String
+  var lastGoodServer: String?
+}
+
+struct AccountNetwork: Codable, Equatable {
+  var version: Int
+  var mode: String // "system" | "custom_proxy" | "vpn"
+  var vpn: AccountVpnSelection?
+
+  var isVpn: Bool { mode == "vpn" }
+
+  /// Fail closed on anything this build cannot run itself: VPN mode, an
+  /// unknown mode, or a record written by a newer version (whose
+  /// "system" this build cannot interpret). Only a version-1
+  /// system/custom_proxy selection may open on macOS.
+  var blocksDirectOpen: Bool {
+    version != 1 || (mode != "system" && mode != "custom_proxy")
+  }
+}
+
 struct MuseAccountRecord: Codable, Equatable {
   var id: String
   var alias: String
@@ -27,6 +52,7 @@ struct MuseAccountRecord: Codable, Equatable {
   var createdAtMs: Int64
   var autoAlias: Bool
   var proxyUrl: String?
+  var network: AccountNetwork?
   var timezone: String?
   var avatarUrl: String?
   var quotaText: String?
@@ -41,21 +67,21 @@ struct MuseAccountRecord: Codable, Equatable {
   var emailLocked: Bool = false
 
   enum CodingKeys: String, CodingKey {
-    case id, alias, email, displayName, note, createdAtMs, autoAlias, proxyUrl, timezone
+    case id, alias, email, displayName, note, createdAtMs, autoAlias, proxyUrl, network, timezone
     case avatarUrl, quotaText, quotaPercent, quotaDetail, authState, cookieExpiresAtMs
     case cookieSessionOnly, lastSyncedAtMs, pinned, tags, emailLocked
   }
 
   init(
     id: String, alias: String, email: String?, displayName: String?, note: String,
-    createdAtMs: Int64, autoAlias: Bool, proxyUrl: String?, timezone: String?,
+    createdAtMs: Int64, autoAlias: Bool, proxyUrl: String?, network: AccountNetwork? = nil, timezone: String?,
     avatarUrl: String?, quotaText: String?, quotaPercent: Int?, quotaDetail: QuotaDetail?,
     authState: String, cookieExpiresAtMs: Int64?, cookieSessionOnly: Bool, lastSyncedAtMs: Int64?,
     pinned: Bool = false, tags: [String] = [], emailLocked: Bool = false
   ) {
     self.id = id; self.alias = alias; self.email = email; self.displayName = displayName
     self.note = note; self.createdAtMs = createdAtMs; self.autoAlias = autoAlias
-    self.proxyUrl = proxyUrl; self.timezone = timezone; self.avatarUrl = avatarUrl
+    self.proxyUrl = proxyUrl; self.network = network; self.timezone = timezone; self.avatarUrl = avatarUrl
     self.quotaText = quotaText; self.quotaPercent = quotaPercent; self.quotaDetail = quotaDetail
     self.authState = authState; self.cookieExpiresAtMs = cookieExpiresAtMs
     self.cookieSessionOnly = cookieSessionOnly; self.lastSyncedAtMs = lastSyncedAtMs
@@ -72,6 +98,7 @@ struct MuseAccountRecord: Codable, Equatable {
     createdAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs) ?? nowMs()
     autoAlias = try c.decodeIfPresent(Bool.self, forKey: .autoAlias) ?? false
     proxyUrl = try c.decodeIfPresent(String.self, forKey: .proxyUrl)
+    network = try c.decodeIfPresent(AccountNetwork.self, forKey: .network)
     timezone = try c.decodeIfPresent(String.self, forKey: .timezone)
     avatarUrl = try c.decodeIfPresent(String.self, forKey: .avatarUrl)
     quotaText = try c.decodeIfPresent(String.self, forKey: .quotaText)

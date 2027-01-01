@@ -1,3 +1,7 @@
+import type { AccountNetwork } from "./account-network";
+
+export type { AccountNetwork, AccountNetworkMode, AccountVpnSelection } from "./account-network";
+
 export type MemberKind = "muse" | "api" | "cli";
 export type AuthState = "unknown" | "authenticated" | "logged_out";
 export type ThemeMode = "system" | "light" | "dark";
@@ -58,6 +62,8 @@ export interface MuseAccountRecord {
   createdAtMs: number;
   autoAlias: boolean;
   proxyUrl: string | null;
+  /** Versioned network mode; proxyUrl is custom-proxy-only. Absent on legacy records. */
+  network?: AccountNetwork | null;
   timezone: string | null;
   avatarUrl: string | null;
   quotaText: string | null;
@@ -494,6 +500,8 @@ export interface AppSettings {
   webdav: WebDavConfig;
   autoCheckUpdates?: boolean;
   autoWarmupOnStart?: boolean;
+  /** Explicit consent to download/run the sing-box VPN engine (Windows). */
+  vpnEngineConsent?: boolean;
   relay?: RelayConfig;
   relayVault?: RelayVaultConfig;
   localBridge?: LocalBridgeConfig;
@@ -547,6 +555,34 @@ export interface ProxyTestResult {
    * Separate from `ok`, which still describes muse.ai connectivity only.
    */
   exitIpError?: string | null;
+}
+
+export interface VpnTunnelStatus {
+  accountId: string;
+  country: string;
+  serverIp: string;
+  exitIp: string;
+  exitCountry: string | null;
+  startedAtMs: number;
+}
+
+export interface VpnTestResult {
+  ok: boolean;
+  country: string;
+  exitIp: string | null;
+  exitCountry: string | null;
+  serverIp: string | null;
+  latencyMs: number;
+  message: string;
+}
+
+export interface VpnEngineStatus {
+  supported: boolean;
+  installed: boolean;
+  verified: boolean;
+  consent: boolean;
+  version: string;
+  downloadUrl: string;
 }
 
 export interface CookieSpec {
@@ -637,4 +673,5 @@ export interface ManagerSnapshot {
   downloads?: DownloadItemRecord[];
   relayState?: RelayState;
   relayVaultStatus?: RelayVaultStatus;
+  vpnTunnels?: VpnTunnelStatus[];
 }
