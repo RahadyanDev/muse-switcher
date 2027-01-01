@@ -72,16 +72,16 @@ impl VpnEngine {
   /// start: a tampered or half-replaced engine must never execute.
   pub fn verify(&self) -> Result<PathBuf, String> {
     if !cfg!(windows) {
-      return Err("VPN 引擎目前仅支持 Windows".into());
+      return Err("The VPN engine is currently only supported on Windows".into());
     }
     let exe = self.exe_path();
     if !exe.is_file() || !self.dll_path().is_file() {
-      return Err("VPN 引擎尚未下载".into());
+      return Err("The VPN engine has not been downloaded yet".into());
     }
     if sha256_file(&exe)? != SING_BOX_EXE_SHA256
       || sha256_file(&self.dll_path())? != SING_BOX_DLL_SHA256
     {
-      return Err("VPN 引擎文件校验失败（SHA-256 不匹配），已拒绝运行。请删除后重新下载。".into());
+      return Err("VPN engine file verification failed (SHA-256 mismatch); refusing to run it. Please delete it and download it again.".into());
     }
     Ok(exe)
   }
@@ -91,10 +91,10 @@ impl VpnEngine {
   /// fetched or executed.
   pub async fn install(&self, consent: bool) -> Result<VpnEngineStatus, String> {
     if !consent {
-      return Err("下载 VPN 引擎需要你的明确同意".into());
+      return Err("Downloading the VPN engine requires your explicit consent".into());
     }
     if !cfg!(windows) {
-      return Err("VPN 引擎目前仅支持 Windows".into());
+      return Err("The VPN engine is currently only supported on Windows".into());
     }
     if self.verify().is_ok() {
       return Ok(self.status(true));
@@ -102,9 +102,9 @@ impl VpnEngine {
     let parent = self
       .dir
       .parent()
-      .ok_or_else(|| "VPN 引擎目录无效".to_string())?
+      .ok_or_else(|| "Invalid VPN engine directory".to_string())?
       .to_path_buf();
-    fs::create_dir_all(&parent).map_err(|e| format!("创建 VPN 目录失败：{e}"))?;
+    fs::create_dir_all(&parent).map_err(|e| format!("Failed to create the VPN directory: {e}"))?;
     harden_dir_acl(&parent);
     // Must keep the .zip extension: Expand-Archive refuses other names.
     let tmp_zip = parent.join(format!("sing-box-{SING_BOX_VERSION}.download.zip"));
@@ -118,7 +118,7 @@ impl VpnEngine {
     };
     if zip_hash != SING_BOX_ZIP_SHA256 {
       let _ = fs::remove_file(&tmp_zip);
-      return Err("VPN 引擎下载校验失败（SHA-256 不匹配），已丢弃该文件".into());
+      return Err("VPN engine download verification failed (SHA-256 mismatch); the file was discarded".into());
     }
     let extract_dir = parent.join(format!("sing-box-{SING_BOX_VERSION}.extract"));
     let _ = fs::remove_dir_all(&extract_dir);
@@ -127,12 +127,12 @@ impl VpnEngine {
     extracted?;
     let inner = extract_dir.join(format!("sing-box-{SING_BOX_VERSION}-windows-amd64"));
     let _ = fs::remove_dir_all(&self.dir);
-    fs::create_dir_all(&self.dir).map_err(|e| format!("创建 VPN 引擎目录失败：{e}"))?;
+    fs::create_dir_all(&self.dir).map_err(|e| format!("Failed to create the VPN engine directory: {e}"))?;
     for name in ["sing-box.exe", "libcronet.dll", "LICENSE"] {
       let src = inner.join(name);
       if src.is_file() {
         fs::copy(&src, self.dir.join(name))
-          .map_err(|e| format!("安装 VPN 引擎文件失败：{e}"))?;
+          .map_err(|e| format!("Failed to install the VPN engine file: {e}"))?;
       }
     }
     let _ = fs::remove_dir_all(&extract_dir);
@@ -146,18 +146,18 @@ impl VpnEngine {
   /// Removes the downloaded engine. Callers must stop tunnels first.
   pub fn remove(&self) -> Result<(), String> {
     if self.dir.exists() {
-      fs::remove_dir_all(&self.dir).map_err(|e| format!("删除 VPN 引擎失败：{e}"))?;
+      fs::remove_dir_all(&self.dir).map_err(|e| format!("Failed to delete the VPN engine: {e}"))?;
     }
     Ok(())
   }
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
-  let mut file = fs::File::open(path).map_err(|e| format!("读取 VPN 引擎失败：{e}"))?;
+  let mut file = fs::File::open(path).map_err(|e| format!("Failed to read the VPN engine: {e}"))?;
   let mut hasher = Sha256::new();
   let mut buf = [0u8; 64 * 1024];
   loop {
-    let n = file.read(&mut buf).map_err(|e| format!("读取 VPN 引擎失败：{e}"))?;
+    let n = file.read(&mut buf).map_err(|e| format!("Failed to read the VPN engine: {e}"))?;
     if n == 0 {
       break;
     }
@@ -176,32 +176,32 @@ async fn download_capped(url: &str, dest: &Path) -> Result<String, String> {
   let client = reqwest::Client::builder()
     .timeout(std::time::Duration::from_secs(300))
     .build()
-    .map_err(|_| "创建下载客户端失败".to_string())?;
+    .map_err(|_| "Failed to create the download client".to_string())?;
   let resp = client
     .get(url)
     .send()
     .await
-    .map_err(|_| "VPN 引擎下载失败：网络错误".to_string())?;
+    .map_err(|_| "VPN engine download failed: network error".to_string())?;
   if !resp.status().is_success() {
-    return Err(format!("VPN 引擎下载失败：HTTP {}", resp.status().as_u16()));
+    return Err(format!("VPN engine download failed: HTTP {}", resp.status().as_u16()));
   }
   if resp.content_length().map(|n| n > MAX_ZIP_BYTES).unwrap_or(false) {
-    return Err("VPN 引擎下载文件异常过大，已中止".into());
+    return Err("The VPN engine download is abnormally large; download aborted".into());
   }
-  let mut file = fs::File::create(dest).map_err(|e| format!("保存 VPN 引擎失败：{e}"))?;
+  let mut file = fs::File::create(dest).map_err(|e| format!("Failed to save the VPN engine: {e}"))?;
   let mut hasher = Sha256::new();
   let mut total: u64 = 0;
   let mut stream = resp.bytes_stream();
   while let Some(chunk) = stream.next().await {
-    let chunk = chunk.map_err(|_| "VPN 引擎下载中断".to_string())?;
+    let chunk = chunk.map_err(|_| "VPN engine download was interrupted".to_string())?;
     total += chunk.len() as u64;
     if total > MAX_ZIP_BYTES {
       drop(file);
       let _ = fs::remove_file(dest);
-      return Err("VPN 引擎下载文件异常过大，已中止".into());
+      return Err("The VPN engine download is abnormally large; download aborted".into());
     }
     hasher.update(&chunk);
-    file.write_all(&chunk).map_err(|e| format!("保存 VPN 引擎失败：{e}"))?;
+    file.write_all(&chunk).map_err(|e| format!("Failed to save the VPN engine: {e}"))?;
   }
   Ok(hex(&hasher.finalize()))
 }
@@ -226,23 +226,23 @@ fn extract_zip_windows(zip: &Path, dest: &Path) -> Result<(), String> {
       .env("MUSE_VPN_DEST", dest)
       .creation_flags(CREATE_NO_WINDOW)
       .output()
-      .map_err(|e| format!("解压 VPN 引擎失败：{e}"))?;
+      .map_err(|e| format!("Failed to extract the VPN engine: {e}"))?;
     if output.status.success() {
       Ok(())
     } else {
       let detail = String::from_utf8_lossy(&output.stderr);
       let detail = detail.trim().lines().next().unwrap_or("").trim();
       if detail.is_empty() {
-        Err("解压 VPN 引擎失败".into())
+        Err("Failed to extract the VPN engine".into())
       } else {
-        Err(format!("解压 VPN 引擎失败：{detail}"))
+        Err(format!("Failed to extract the VPN engine: {detail}"))
       }
     }
   }
   #[cfg(not(windows))]
   {
     let _ = (zip, dest);
-    Err("VPN 引擎目前仅支持 Windows".into())
+    Err("The VPN engine is currently only supported on Windows".into())
   }
 }
 

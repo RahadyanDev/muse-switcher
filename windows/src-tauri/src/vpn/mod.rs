@@ -58,11 +58,11 @@ impl VpnManager {
   fn verified_exe(&self, consent: bool) -> Result<PathBuf, String> {
     if !consent {
       return Err(
-        "VPN 引擎尚未获准下载运行。请在账号设置中选择 VPN 国家并确认下载 sing-box（已阻止直连）"
+        "The VPN engine has not been approved for download yet. Please choose a VPN country in the account settings and confirm the sing-box download (direct connection blocked)"
           .into(),
       );
     }
-    self.engine.verify().map_err(|e| format!("{e}（已阻止直连）"))
+    self.engine.verify().map_err(|e| format!("{e} (direct connection blocked)"))
   }
 
   pub async fn start_account(

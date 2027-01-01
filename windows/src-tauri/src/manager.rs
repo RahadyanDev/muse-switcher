@@ -199,13 +199,13 @@ fn remap_group_chat_account_ids(g: &mut GroupChatRecord, remapped: &HashMap<Stri
 
 fn safe_profile_dir(user_data_dir: &std::path::Path, account_id: &str) -> Result<PathBuf, String> {
   if !is_safe_account_id(account_id) {
-    return Err("无效的账号 ID".into());
+    return Err("Invalid account ID".into());
   }
   let profiles_root = user_data_dir.join("profiles");
   let _ = fs::create_dir_all(&profiles_root);
   let target = profiles_root.join(account_id);
   if target.parent() != Some(profiles_root.as_path()) {
-    return Err("账号数据目录路径越界".into());
+    return Err("Account data directory path is out of bounds".into());
   }
   Ok(target)
 }
@@ -899,18 +899,18 @@ impl AppManager {
       return Ok(String::new());
     }
     if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
-      return Err("下载目录路径包含非法控制字符".into());
+      return Err("The download directory path contains invalid control characters".into());
     }
     if !Self::is_valid_absolute_or_unc_download_path(trimmed) {
-      return Err("下载目录必须是绝对路径（例如 D:\\Downloads）或 UNC 路径（例如 \\\\server\\share）".into());
+      return Err("The download directory must be an absolute path (e.g. D:\\Downloads) or a UNC path (e.g. \\\\server\\share)".into());
     }
     let pb = PathBuf::from(trimmed);
     if pb.exists() {
       if !pb.is_dir() {
-        return Err("该路径是一个文件而非文件夹".into());
+        return Err("That path is a file, not a folder".into());
       }
     } else if let Err(e) = fs::create_dir_all(&pb) {
-      return Err(format!("无法创建或访问下载目录：{e}"));
+      return Err(format!("Could not create or access the download directory: {e}"));
     }
     Ok(trimmed.to_string())
   }
@@ -1220,7 +1220,7 @@ impl AppManager {
 
   fn build_account_browser_args_vpn(proxy: Option<&Url>, gpu_mode: &str, vpn: bool) -> String {
     let mut args = String::from(
-      "--disable-popup-blocking --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+      "--disable-popup-blocking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
     );
     let gpu_args = Self::gpu_browser_args_for_mode(gpu_mode);
     if !gpu_args.is_empty() {
@@ -1258,7 +1258,7 @@ impl AppManager {
         .iter()
         .find(|a| a.id == account_id)
         .cloned()
-        .ok_or_else(|| "账号不存在".to_string())?;
+        .ok_or_else(|| "Account not found".to_string())?;
       let acc_is_vpn = acc.network.as_ref().map(|n| n.is_vpn()).unwrap_or(false);
       if st.warm_pool.contains_key(account_id) {
         if acc_is_vpn && !self.vpn.is_alive(account_id) {
@@ -1319,7 +1319,7 @@ impl AppManager {
     let label = format!("acc-{}", acc.id);
     let main_win = app
       .get_window("main")
-      .ok_or_else(|| "主窗口不存在".to_string())?;
+      .ok_or_else(|| "Main window not found".to_string())?;
     let (left_w, top_inset, stage_w, stage_h) =
       Self::stage_bounds_for_window(app, sidebar_collapsed, mini_mode, measured_layout);
 
@@ -1346,7 +1346,7 @@ impl AppManager {
             }
             if info.exit_changed {
               st.notice = Some(format!(
-                "VPN 出口已切换：{}（{}）· 出口 IP {}",
+                "VPN exit switched: {} ({}) · Exit IP {}",
                 info.country.to_ascii_uppercase(),
                 info.server_ip,
                 info.exit_ip
@@ -1367,7 +1367,7 @@ impl AppManager {
         }
       }
     } else if network.mode != "system" && network.mode != "custom_proxy" {
-      let message = "账号网络模式不受支持（已阻止直连）".to_string();
+      let message = "Unsupported account network mode (direct connection blocked)".to_string();
       let mut st = self.inner.lock().await;
       st.account_errors.insert(acc.id.clone(), message.clone());
       drop(st);
@@ -1416,7 +1416,7 @@ impl AppManager {
                 format!("socks5://127.0.0.1:{port}")
               }
               Err(err) => {
-                let message = format!("代理中继启动失败（已阻止直连）：{:?}", err.kind());
+                let message = format!("Failed to start the proxy relay (direct connection blocked): {:?}", err.kind());
                 if is_vpn_account {
                   self.vpn.stop_account(&acc.id);
                   let mut st = self.inner.lock().await;
@@ -1433,11 +1433,11 @@ impl AppManager {
         None => px.trim().to_string(),
       };
       let parsed = Url::parse(&effective).map_err(|_| {
-        "账号代理配置无效（已阻止直连）：无法解析代理地址".to_string()
+        "Invalid account proxy configuration (direct connection blocked): could not parse the proxy address".to_string()
       })?;
       if Self::format_webview2_proxy_server_arg(&parsed).is_none() {
         return Err(
-          "账号代理协议不受 WebView2 支持（已阻止直连）".to_string(),
+          "The account proxy protocol is not supported by WebView2 (direct connection blocked)".to_string(),
         );
       }
       Some(parsed)
@@ -1517,7 +1517,7 @@ impl AppManager {
         if is_vpn_account {
           self.vpn.stop_account(&acc.id);
         }
-        return Err(format!("创建账号视图失败：{e}"));
+        return Err(format!("Failed to create the account view: {e}"));
       }
     };
 
@@ -1599,7 +1599,7 @@ impl AppManager {
   async fn connect_vpn_preserving_view(&self, app: &AppHandle, account_id: &str, reload: bool) -> Result<crate::vpn::TunnelInfo, String> {
     let (network, consent) = {
       let st = self.inner.lock().await;
-      let acc = st.store.accounts.iter().find(|a| a.id == account_id).ok_or("账号不存在")?;
+      let acc = st.store.accounts.iter().find(|a| a.id == account_id).ok_or("Account not found")?;
       (acc.network.clone().unwrap_or_default().normalized(acc.proxy_url.as_deref()), st.store.settings.vpn_engine_consent)
     };
     let info = self.vpn.start_account(consent, account_id, &network).await?;
@@ -1679,7 +1679,7 @@ impl AppManager {
             if !still_vpn_warm { return; }
             {
               let mut st = mgr.inner.lock().await;
-              st.notice = Some("VPN 隧道已断开，正在自动重连（会话保留，未直连）…".into());
+              st.notice = Some("VPN tunnel disconnected, automatically reconnecting (session kept, no direct connection)…".into());
             }
             mgr.emit_snapshot(&app).await;
             for (attempt, backoff) in [(1u32, 2u64), (2, 5), (3, 10)] {
@@ -1691,7 +1691,7 @@ impl AppManager {
                 Ok(info) => {
                   {
                     let mut st = mgr.inner.lock().await;
-                    st.notice = Some(format!("VPN 已自动重连：{} · 出口 IP {}（会话未中断）", info.country.to_ascii_uppercase(), info.exit_ip));
+                    st.notice = Some(format!("VPN automatically reconnected: {} · Exit IP {} (session uninterrupted)", info.country.to_ascii_uppercase(), info.exit_ip));
                   }
                   mgr.spawn_vpn_watchdog(&app, &account_id);
                   mgr.emit_snapshot(&app).await;
@@ -1700,7 +1700,7 @@ impl AppManager {
                 Err(_) if attempt < 3 => continue,
                 Err(message) => {
                   let mut st = mgr.inner.lock().await;
-                  let msg = format!("VPN 自动重连 3 次仍失败（会话保留，未直连）。请点顶部 VPN 按钮换一个国家。{message}");
+                  let msg = format!("VPN auto-reconnect failed after 3 attempts (session kept, no direct connection). Click the VPN button at the top to switch to another country. {message}");
                   st.account_errors.insert(account_id.clone(), msg.clone());
                   st.notice = Some(msg);
                   drop(st);
@@ -1789,7 +1789,7 @@ impl AppManager {
                     final_path.to_string_lossy().to_string(),
                     sz,
                     0,
-                    Some("下载未完成".to_string()),
+                    Some("Download incomplete".to_string()),
                   )
                 }
               } else {
@@ -1857,7 +1857,7 @@ impl AppManager {
                     item.error = None;
                   } else if item.status != "canceled" {
                     item.status = "error".into();
-                    item.error = Some("下载未完成".into());
+                    item.error = Some("Download incomplete".into());
                   }
                   item.updated_at_ms = now_ms();
                   changed = true;
@@ -1962,7 +1962,7 @@ impl AppManager {
                 item.error = None;
               } else if item.status != "canceled" && item.status != "done" {
                 item.status = "error".into();
-                item.error = Some("下载未完成".into());
+                item.error = Some("Download incomplete".into());
               }
               item.updated_at_ms = now_ms();
               true
@@ -2166,6 +2166,8 @@ impl AppManager {
           if st.store.accounts[idx].auto_alias
             || st.store.accounts[idx].alias.starts_with("待登录账号")
             || st.store.accounts[idx].alias.starts_with("Muse 账号")
+            || st.store.accounts[idx].alias.starts_with("Account pending login")
+            || st.store.accounts[idx].alias.starts_with("Muse account")
           {
             st.store.accounts[idx].alias = email;
             st.store.accounts[idx].auto_alias = true;
@@ -2517,7 +2519,7 @@ impl AppManager {
         return self.make_snapshot_locked(&st);
       }
       st.update_state.status = "checking".into();
-      st.update_state.message = Some("正在检查 GitHub 最新版本…".into());
+      st.update_state.message = Some("Checking for the latest version on GitHub…".into());
       st.update_state.current_version.clone()
     };
     self.emit_snapshot(app).await;
@@ -2528,7 +2530,7 @@ impl AppManager {
       if !silent {
         if res.has_update {
           st.notice = Some(format!(
-            "发现新版本 v{}，点击右上角「更新」即可自动安装",
+            "New version v{} found. Click 'Update' in the top-right corner to install it automatically",
             res.latest_version.as_deref().unwrap_or("")
           ));
         } else if let Some(msg) = &res.message {
@@ -2793,7 +2795,7 @@ impl AppManager {
           .show()
         {
           Ok(_) => Ok(json!({ "ok": true })),
-          Err(e) => Ok(json!({ "ok": false, "error": format!("系统通知发送失败：{e}") })),
+          Err(e) => Ok(json!({ "ok": false, "error": format!("Failed to send the system notification: {e}") })),
         }
       }
 
@@ -2910,9 +2912,9 @@ impl AppManager {
           } else if let Some(em) = &email_hint {
             em.clone()
           } else if cookies.is_empty() {
-            format!("待登录账号 {count}")
+            format!("Account pending login {count}")
           } else {
-            format!("Muse 账号 {count}")
+            format!("Muse account {count}")
           };
           st.store.accounts.push(MuseAccountRecord {
             id: id.clone(),
@@ -2941,7 +2943,7 @@ impl AppManager {
           st.store.last_active_account_id = Some(id.clone());
           st.notice = None;
           st.active_section = "accounts".into();
-          st.notice = Some("已创建独立隔离 Muse 账号容器".into());
+          st.notice = Some("Created an isolated Muse account container".into());
           id
         };
         let _ = self.ensure_account_view(app, &new_id, true).await;
@@ -2952,11 +2954,11 @@ impl AppManager {
       }
 
       "selectAccount" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("Missing account ID")?.to_string();
         {
           let mut st = self.inner.lock().await;
           if !st.store.accounts.iter().any(|a| a.id == id) {
-            return Err("账号不存在".into());
+            return Err("Account not found".into());
           }
           let prev_active = st.active_account_id.clone();
           if st.split_secondary_account_id.as_deref() == Some(id.as_str()) {
@@ -2973,15 +2975,15 @@ impl AppManager {
       }
 
       "updateAccount" => {
-        let id = arg0.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?.to_string();
+        let id = arg0.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?.to_string();
         let mut needs_recreate = false;
         let mut imported_cookies: Vec<CookieSpec> = vec![];
         {
           let mut st = self.inner.lock().await;
-          let idx = st.store.accounts.iter().position(|a| a.id == id).ok_or("账号不存在")?;
+          let idx = st.store.accounts.iter().position(|a| a.id == id).ok_or("Account not found")?;
           if let Some(a) = arg0.get("alias").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
             let next: String = a.chars().take(48).collect();
-            if next != st.store.accounts[idx].alias && !next.starts_with("待登录账号") {
+            if next != st.store.accounts[idx].alias && !next.starts_with("待登录账号") && !next.starts_with("Account pending login") {
               st.store.accounts[idx].alias = next;
               st.store.accounts[idx].auto_alias = false;
             }
@@ -3073,7 +3075,7 @@ impl AppManager {
               }
             }
           }
-          st.notice = Some("已保存账号配置".into());
+          st.notice = Some("Account settings saved".into());
         }
         if needs_recreate || !imported_cookies.is_empty() {
           let is_fg = self.inner.lock().await.active_account_id.as_deref() == Some(id.as_str());
@@ -3086,7 +3088,7 @@ impl AppManager {
       }
 
       "togglePinAccount" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?;
+        let id = arg0.as_str().ok_or("Missing account ID")?;
         {
           let mut st = self.inner.lock().await;
           if let Some(a) = st.store.accounts.iter_mut().find(|a| a.id == id) {
@@ -3097,15 +3099,15 @@ impl AppManager {
       }
 
       "deleteAccount" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("Missing account ID")?.to_string();
         if !is_safe_account_id(&id) {
-          return Err("无效的账号 ID".into());
+          return Err("Invalid account ID".into());
         }
         let prof_dir = {
           let mut st = self.inner.lock().await;
           let existed = st.store.accounts.iter().any(|a| a.id == id);
           if !existed {
-            return Err("账号不存在".into());
+            return Err("Account not found".into());
           }
           if let Some(rem) = st.warm_pool.remove(&id) {
             if let Some(wv) = app.get_webview(&rem.webview_label) {
@@ -3144,7 +3146,7 @@ impl AppManager {
             relay.stop();
           }
           self.vpn.stop_account(&id);
-          st.notice = Some("已删除账号及其隔离数据目录".into());
+          st.notice = Some("Deleted the account and its isolated data directory".into());
           safe_profile_dir(&st.user_data_dir, &id)?
         };
         if prof_dir.exists() {
@@ -3180,14 +3182,14 @@ impl AppManager {
       }
 
       "clearAccountSession" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("Missing account ID")?.to_string();
         if !is_safe_account_id(&id) {
-          return Err("无效的账号 ID".into());
+          return Err("Invalid account ID".into());
         }
         let prof_dir = {
           let mut st = self.inner.lock().await;
           if !st.store.accounts.iter().any(|a| a.id == id) {
-            return Err("账号不存在".into());
+            return Err("Account not found".into());
           }
           if let Some(rem) = st.warm_pool.remove(&id) {
             if let Some(wv) = app.get_webview(&rem.webview_label) {
@@ -3206,7 +3208,7 @@ impl AppManager {
             a.cookie_session_only = false;
           }
           st.account_auto_approve_counts.remove(&id);
-          st.notice = Some("已清理该账号会话，请重新登录".into());
+          st.notice = Some("Cleared this account's session; please sign in again".into());
           safe_profile_dir(&st.user_data_dir, &id)?
         };
         if prof_dir.exists() {
@@ -3240,7 +3242,7 @@ impl AppManager {
       }
 
       "copyAccountCookies" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?;
+        let id = arg0.as_str().ok_or("Missing account ID")?;
         let fmt = arg1.as_str().unwrap_or("netscape");
         let _ = self.ensure_account_view(app, id, false).await?;
         let specs = self.export_cookies_native(app, id).await;
@@ -3250,7 +3252,7 @@ impl AppManager {
         }
         {
           let mut st = self.inner.lock().await;
-          st.notice = Some(format!("已复制 {} 条 Cookie（{fmt}）", specs.len()));
+          st.notice = Some(format!("Copied {} cookies ({fmt})", specs.len()));
         }
         self.emit_snapshot(app).await;
         Ok(json!({ "count": specs.len(), "format": fmt }))
@@ -3296,13 +3298,13 @@ impl AppManager {
       }
 
       "reconnectVpn" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("Missing account ID")?.to_string();
         self.vpn.stop_account(&id);
         match self.connect_vpn_preserving_view(app, &id, true).await {
           Ok(info) => {
             self.spawn_vpn_watchdog(app, &id);
             let mut st = self.inner.lock().await;
-            st.notice = Some(format!("VPN 已重连：{} · 出口 IP {}", info.country.to_ascii_uppercase(), info.exit_ip));
+            st.notice = Some(format!("VPN reconnected: {} · Exit IP {}", info.country.to_ascii_uppercase(), info.exit_ip));
             drop(st);
             Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
           }
@@ -3320,11 +3322,11 @@ impl AppManager {
       "switchVpnCountry" => {
         // Quick switch from the top-bar VPN button: no config dialog.
         // country "" turns VPN off (view recreates direct, explicitly).
-        let id = arg0.get("accountId").and_then(|v| v.as_str()).ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.get("accountId").and_then(|v| v.as_str()).ok_or("Missing account ID")?.to_string();
         let country = arg0.get("country").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_lowercase();
         let was_vpn = {
           let mut st = self.inner.lock().await;
-          let record = st.store.accounts.iter_mut().find(|a| a.id == id).ok_or("账号不存在")?;
+          let record = st.store.accounts.iter_mut().find(|a| a.id == id).ok_or("Account not found")?;
           let was = record.network.as_ref().map(|n| n.is_vpn()).unwrap_or(false);
           record.network = Some(if country.is_empty() {
             crate::vpn::AccountNetwork::system()
@@ -3342,7 +3344,7 @@ impl AppManager {
               if let Some(wv) = app.get_webview(&rem.webview_label) { let _ = wv.close(); }
             }
             if let Some(relay) = st.proxy_relays.remove(&id) { relay.stop(); }
-            st.notice = Some("VPN 已关闭，该账号改为直连".into());
+            st.notice = Some("VPN turned off; this account now connects directly".into());
           }
           let is_fg = self.inner.lock().await.active_account_id.as_deref() == Some(id.as_str());
           self.ensure_account_view(app, &id, is_fg).await?;
@@ -3365,13 +3367,13 @@ impl AppManager {
           Ok(info) => {
             self.spawn_vpn_watchdog(app, &id);
             let mut st = self.inner.lock().await;
-            st.notice = Some(format!("VPN 已切换：{} · 出口 IP {}", info.country.to_ascii_uppercase(), info.exit_ip));
+            st.notice = Some(format!("VPN switched: {} · Exit IP {}", info.country.to_ascii_uppercase(), info.exit_ip));
             drop(st);
             Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
           }
           Err(message) => {
             let mut st = self.inner.lock().await;
-            let msg = format!("VPN 切换失败（会话保留，未直连），请点顶部 VPN 按钮换一个国家。{message}");
+            let msg = format!("VPN switch failed (session kept, no direct connection). Click the VPN button at the top to switch to another country. {message}");
             st.account_errors.insert(id.clone(), msg.clone());
             st.notice = Some(msg);
             drop(st);
@@ -3382,7 +3384,7 @@ impl AppManager {
       }
 
       "resetVpnSticky" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("Missing account ID")?.to_string();
         {
           let mut st = self.inner.lock().await;
           if let Some(record) = st.store.accounts.iter_mut().find(|a| a.id == id) {
@@ -3390,7 +3392,7 @@ impl AppManager {
               vpn.last_good_server = None;
             }
           }
-          st.notice = Some("已重置该账号的 VPN 粘性服务器，下次连接将重新选择".into());
+          st.notice = Some("Reset this account's sticky VPN server; a new one will be selected on the next connection".into());
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
@@ -3428,7 +3430,7 @@ impl AppManager {
           }
           {
             let mut st = self.inner.lock().await;
-            st.notice = Some("已复制当前 Muse 页面链接".into());
+            st.notice = Some("Copied the current Muse page link".into());
           }
           self.emit_snapshot(app).await;
         }
@@ -3441,14 +3443,14 @@ impl AppManager {
           self.pick_best_quota_locked(&st, st.active_account_id.as_deref())
         };
         let Some(target) = best_id else {
-          return Err("暂无其他可用账号".into());
+          return Err("No other account is available".into());
         };
         {
           let mut st = self.inner.lock().await;
           st.active_account_id = Some(target.clone());
           st.store.last_active_account_id = Some(target.clone());
           st.active_section = "accounts".into();
-          st.notice = Some("已自动切换到额度最充裕的账号".into());
+          st.notice = Some("Automatically switched to the account with the most quota remaining".into());
         }
         let _ = self.ensure_account_view(app, &target, true).await;
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
@@ -3475,7 +3477,7 @@ impl AppManager {
             .filter_map(|m| {
               let role_raw = m.get("role").and_then(|r| r.as_str()).unwrap_or("message");
               let role = match role_raw {
-                "user" => "用户",
+                "user" => "User",
                 "assistant" => "Muse",
                 other => other,
               };
@@ -3488,22 +3490,22 @@ impl AppManager {
               if txt.is_empty() {
                 None
               } else {
-                Some(format!("【{role}】{}", txt.chars().take(900).collect::<String>()))
+                Some(format!("[{role}] {}", txt.chars().take(900).collect::<String>()))
               }
             })
             .collect();
           excerpt = recent.join("\n\n").chars().take(3600).collect();
         }
         if excerpt.trim().is_empty() {
-          return Err("当前页面未提取到对话记录，请先在对话页使用续聊".into());
+          return Err("No conversation history could be extracted from the current page; please use Continue Chat on a conversation page first".into());
         }
         let best_id = {
           let st = self.inner.lock().await;
           self.pick_best_quota_locked(&st, st.active_account_id.as_deref())
         }
-        .ok_or("暂无其他可用账号可接力续聊")?;
+        .ok_or("No other account is available to continue this conversation")?;
         let handoff = format!(
-          "请承接以下上文继续帮我处理（这是刚从另一个 Muse 账号交接过来的对话上下文）：\n\n{excerpt}\n\n请简要确认已理解上下文，然后等待我的下一步指令。"
+          "Please pick up from the conversation above and continue helping me (this context was just handed over from another Muse account):\n\n{excerpt}\n\nPlease briefly confirm that you understand the context, then wait for my next instruction."
         );
         if let Ok(mut cb) = arboard::Clipboard::new() {
           let _ = cb.set_text(handoff.clone());
@@ -3513,7 +3515,7 @@ impl AppManager {
           st.active_account_id = Some(best_id.clone());
           st.store.last_active_account_id = Some(best_id.clone());
           st.active_section = "accounts".into();
-          st.notice = Some("已切换至最充裕账号并填入交接上下文（同时已备份到剪贴板）".into());
+          st.notice = Some("Switched to the account with the most quota remaining and filled in the handoff context (also backed up to the clipboard)".into());
         }
         let lbl = self.ensure_account_view(app, &best_id, true).await?;
         for _ in 0..24 {
@@ -3546,7 +3548,7 @@ impl AppManager {
         let label = arg0.get("label").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         let content = arg0.get("content").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         if label.is_empty() || content.is_empty() {
-          return Err("标题和内容不能为空".into());
+          return Err("Title and content cannot be empty".into());
         }
         {
           let mut st = self.inner.lock().await;
@@ -3562,23 +3564,23 @@ impl AppManager {
               content,
             });
           }
-          st.notice = Some("已保存常用指令".into());
+          st.notice = Some("Prompt template saved".into());
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
 
       "deleteQuickPrompt" => {
-        let id = arg0.as_str().ok_or("缺少指令 ID")?;
+        let id = arg0.as_str().ok_or("Missing prompt ID")?;
         {
           let mut st = self.inner.lock().await;
           st.store.quick_prompts.retain(|p| p.id != id);
-          st.notice = Some("已删除常用指令".into());
+          st.notice = Some("Deleted the prompt template".into());
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
 
       "openMetaAccountCenter" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("Missing account ID")?.to_string();
         {
           let mut st = self.inner.lock().await;
           if let Some(a) = st.store.accounts.iter_mut().find(|a| a.id == id) {
@@ -3586,7 +3588,7 @@ impl AppManager {
           }
           st.active_account_id = Some(id.clone());
           st.active_section = "accounts".into();
-          st.notice = Some("已打开 Meta 账户中心（将自动同步真实登录邮箱）".into());
+          st.notice = Some("Opened the Meta Accounts Center (the actual sign-in email will sync automatically)".into());
         }
         let lbl = self.ensure_account_view(app, &id, true).await?;
         if let Some(wv) = app.get_webview(&lbl) {
@@ -3596,7 +3598,7 @@ impl AppManager {
       }
 
       "openMuseSpaces" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("Missing account ID")?.to_string();
         {
           let mut st = self.inner.lock().await;
           st.active_account_id = Some(id.clone());
@@ -3610,13 +3612,13 @@ impl AppManager {
       }
 
       "openAccountUrl" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("Missing account ID")?.to_string();
         let raw_url = arg1.as_str().unwrap_or("").trim().to_string();
         let parsed = url::Url::parse(&raw_url)
-          .map_err(|_| "链接格式无效".to_string())?;
+          .map_err(|_| "Invalid link format".to_string())?;
         let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
         if parsed.scheme() != "https" || (host != "muse.ai" && !host.ends_with(".muse.ai")) {
-          return Err("仅支持在账号容器内打开 https://muse.ai 域名的 Shared Space 或页面链接".into());
+          return Err("Only Shared Space or page links on the https://muse.ai domain can be opened inside an account container".into());
         }
         {
           let mut st = self.inner.lock().await;
@@ -3648,7 +3650,11 @@ impl AppManager {
               .ok()
               .map(|cp| {
                 let s = cp.to_string_lossy().into_owned();
-                s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+                if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+                  format!(r"\\{rest}")
+                } else {
+                  s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+                }
               })
               .unwrap_or_else(|| p.replace('/', "\\"));
             let safe = norm.replace('"', "");
@@ -3752,9 +3758,9 @@ impl AppManager {
             };
           }
           st.notice = Some(if st.store.settings.relay.enabled {
-            "已开启手机互联（Muse Relay）".into()
+            "Phone link (Muse Relay) turned on".into()
           } else {
-            "已关闭手机互联".into()
+            "Phone link turned off".into()
           });
           st.store.settings.relay.clone()
         };
@@ -3785,7 +3791,7 @@ impl AppManager {
           st.store.settings.relay.token = generate_random_hex(16);
           st.store.settings.relay.room_id = generate_random_hex(12);
           st.store.settings.relay.e2ee_key = generate_relay_e2ee_key();
-          st.notice = Some("已重置配对密钥，旧设备需重新扫码配对".into());
+          st.notice = Some("Pairing key reset; previously paired devices must scan the code again to re-pair".into());
           st.store.settings.relay.clone()
         };
         crate::relay::apply_relay_config(Arc::clone(self), app.clone(), cfg);
@@ -3794,7 +3800,7 @@ impl AppManager {
 
       "saveRelayVaultConfig" => {
         let mut cfg: RelayVaultConfig =
-          serde_json::from_value(arg0.clone()).map_err(|e| format!("共享接力库配置无效：{e}"))?;
+          serde_json::from_value(arg0.clone()).map_err(|e| format!("Invalid shared relay vault configuration: {e}"))?;
         cfg.normalize();
         {
           let mut st = self.inner.lock().await;
@@ -3825,9 +3831,9 @@ impl AppManager {
           let enabled = cfg.enabled;
           st.store.settings.relay_vault = cfg;
           st.notice = Some(if enabled {
-            "已保存共享记忆库与自动接力配置".into()
+            "Saved the shared memory vault and auto-relay settings".into()
           } else {
-            "已保存共享记忆库配置（当前未启用自动任务）".into()
+            "Saved the shared memory vault settings (automatic tasks are currently disabled)".into()
           });
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
@@ -3842,7 +3848,7 @@ impl AppManager {
             .map(|p| p.to_string_lossy().to_string())
         })
         .await
-        .map_err(|e| format!("打开文件夹选择器失败：{e}"))?;
+        .map_err(|e| format!("Failed to open the folder picker: {e}"))?;
         if let Some(ref dir) = picked {
           let _ = relay_vault::resolve_safe_local_vault_root(dir, false)?;
         }
@@ -3854,7 +3860,7 @@ impl AppManager {
           .relay_vault_sem
           .clone()
           .try_acquire_owned()
-          .map_err(|_| "共享接力库正忙，请稍后再试".to_string())?;
+          .map_err(|_| "The shared relay vault is busy, please try again later".to_string())?;
         let only_id = arg0.as_str().map(str::trim).filter(|s| !s.is_empty());
         let (count, target_label, msg) = self.run_relay_vault_backup(app, only_id).await?;
         let snap = self.persist_and_emit(app).await;
@@ -3879,21 +3885,21 @@ impl AppManager {
             .iter()
             .find(|r| r.id == rule_id)
             .cloned()
-            .ok_or_else(|| "未找到对应的账号互读规则".to_string())?;
+            .ok_or_else(|| "No matching account cross-read rule found".to_string())?;
           let reader = st
             .store
             .accounts
             .iter()
             .find(|a| a.id == rule.reader_account_id)
             .cloned()
-            .ok_or_else(|| "互读规则中的接收账号已不存在".to_string())?;
+            .ok_or_else(|| "The receiving account in the cross-read rule no longer exists".to_string())?;
           let source = st
             .store
             .accounts
             .iter()
             .find(|a| a.id == rule.source_account_id)
             .cloned()
-            .ok_or_else(|| "互读规则中的来源账号已不存在".to_string())?;
+            .ok_or_else(|| "The source account in the cross-read rule no longer exists".to_string())?;
           (
             st.store.settings.relay_vault.clone(),
             st.store.settings.webdav.clone(),
@@ -3907,7 +3913,7 @@ impl AppManager {
           relay_vault::read_account_documents(&slug, &cfg, &webdav).await?;
         if soul.is_none() && skills.is_none() && agents.is_none() && tasks.is_none() {
           return Err(format!(
-            "共享库中尚未找到「{}」的备份档案，请先执行一次立即备份",
+            "No backup profile for '{}' was found in the shared vault yet; please run an immediate backup first",
             source.alias
           ));
         }
@@ -3932,13 +3938,13 @@ impl AppManager {
           .await;
         let msg = if ok {
           format!(
-            "已将「{}」共享记忆注入「{}」{}",
+            "Injected the shared memory of '{}' into '{}'{}",
             source.alias,
             reader.alias,
-            if auto_sub { "并自动发送" } else { "输入框" }
+            if auto_sub { " (sent automatically)" } else { " (input box)" }
           )
         } else {
-          format!("已切换到「{}」，但等待页面就绪超时，请确认已登录后重试", reader.alias)
+          format!("Switched to '{}', but timed out waiting for the page to be ready; please make sure you are signed in and try again", reader.alias)
         };
         {
           let mut st = self.inner.lock().await;
@@ -3958,14 +3964,14 @@ impl AppManager {
           .relay_vault_sem
           .clone()
           .try_acquire_owned()
-          .map_err(|_| "共享接力库正忙，请稍后再试".to_string())?;
+          .map_err(|_| "The shared relay vault is busy, please try again later".to_string())?;
         let source_id = arg0.as_str().unwrap_or("").trim().to_string();
         let explicit_target = arg1.as_str().map(str::trim).filter(|s| !s.is_empty());
         let reason = arg2
           .as_str()
           .map(str::trim)
           .filter(|s| !s.is_empty())
-          .unwrap_or("手动触发任务接力");
+          .unwrap_or("Task relay triggered manually");
         let (dispatched, target_alias, file_name, msg) = self
           .run_emergency_handoff(app, &source_id, explicit_target, reason)
           .await?;
@@ -3984,7 +3990,7 @@ impl AppManager {
           .relay_vault_sem
           .clone()
           .try_acquire_owned()
-          .map_err(|_| "共享接力库正忙，请稍后再试".to_string())?;
+          .map_err(|_| "The shared relay vault is busy, please try again later".to_string())?;
         let auto_dispatch = arg0.as_bool().unwrap_or(true);
         let (pending_count, dispatched_count, msg) = self.run_emergency_scan(app, auto_dispatch).await?;
         let status = self.inner.lock().await.relay_vault_status.clone();
@@ -4003,12 +4009,12 @@ impl AppManager {
         let auto_sub = arg1.as_bool().unwrap_or(false);
         let pinned_aid = { self.inner.lock().await.active_account_id.clone() };
         let Some(wv) = self.active_muse_webview(app).await else {
-          return Ok(json!({ "ok": false, "error": "当前未选中 Muse 账号" }));
+          return Ok(json!({ "ok": false, "error": "No Muse account is currently selected" }));
         };
         let js = muse_scripts::build_inject_composer_js(text, false);
         let mut res = Self::eval_json(&wv, &js)
           .await
-          .unwrap_or_else(|| json!({ "ok": false, "error": "注入失败" }));
+          .unwrap_or_else(|| json!({ "ok": false, "error": "Injection failed" }));
         let mut ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
         if ok && auto_sub {
           let injected_url = res
@@ -4022,7 +4028,7 @@ impl AppManager {
           let sub_js = muse_scripts::build_submit_composer_js(&injected_url);
           res = Self::eval_json(&wv, &sub_js)
             .await
-            .unwrap_or_else(|| json!({ "ok": false, "error": "提交失败" }));
+            .unwrap_or_else(|| json!({ "ok": false, "error": "Submission failed" }));
           ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
         }
         if ok && auto_sub && !text.trim().is_empty() {
@@ -4047,7 +4053,7 @@ impl AppManager {
           .trim()
           .to_string();
         if target_id.is_empty() {
-          return Ok(json!({ "ok": false, "error": "缺少目标账号 ID" }));
+          return Ok(json!({ "ok": false, "error": "Missing target account ID" }));
         }
         let is_fg = {
           let st = self.inner.lock().await;
@@ -4060,13 +4066,13 @@ impl AppManager {
           st.warm_pool.get(&target_id).map(|e| e.webview_label.clone())
         };
         let Some(label) = label_opt else {
-          return Ok(json!({ "ok": false, "error": "账号容器未就绪" }));
+          return Ok(json!({ "ok": false, "error": "The account container is not ready" }));
         };
         if let Some(wv) = app.get_webview(&label) {
           let _ = wv.eval("window.__museSetBgSuspended && window.__museSetBgSuspended(false);");
         }
         let Some(wv) = app.get_webview(&label) else {
-          return Ok(json!({ "ok": false, "error": "账号视图不可用" }));
+          return Ok(json!({ "ok": false, "error": "Account view unavailable" }));
         };
         let current_url = wv
           .url()
@@ -4107,14 +4113,14 @@ impl AppManager {
         let js = muse_scripts::build_inject_composer_js_with_url(text, false, &expected_url);
         let mut res = Self::eval_json(&wv, &js)
           .await
-          .unwrap_or_else(|| json!({ "ok": false, "error": "注入失败" }));
+          .unwrap_or_else(|| json!({ "ok": false, "error": "Injection failed" }));
         let mut inject_ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
         if inject_ok && auto_sub {
           tokio::time::sleep(std::time::Duration::from_millis(120)).await;
           let sub_js = muse_scripts::build_submit_composer_js(&expected_url);
           res = Self::eval_json(&wv, &sub_js)
             .await
-            .unwrap_or_else(|| json!({ "ok": false, "error": "提交失败" }));
+            .unwrap_or_else(|| json!({ "ok": false, "error": "Submission failed" }));
           inject_ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
           if inject_ok {
             let is_generic = |raw: &str| -> bool {
@@ -4165,7 +4171,7 @@ impl AppManager {
       "readActiveMuseLatestReply" => {
         let active_id = { self.inner.lock().await.active_account_id.clone() };
         let Some(wv) = self.active_muse_webview(app).await else {
-          return Ok(json!({ "ok": false, "text": "", "error": "当前未选中 Muse 账号" }));
+          return Ok(json!({ "ok": false, "text": "", "error": "No Muse account is currently selected" }));
         };
         let val = Self::eval_json(&wv, muse_scripts::RELAY_READ_CHAT_JS)
           .await
@@ -4189,17 +4195,17 @@ impl AppManager {
         let match_prompt = arg1.as_str().unwrap_or("").trim().to_string();
         let req_turn_idx = arg2.as_i64().unwrap_or(-1);
         if target_id.is_empty() {
-          return Ok(json!({ "ok": false, "error": "缺少目标账号 ID" }));
+          return Ok(json!({ "ok": false, "error": "Missing target account ID" }));
         }
         let label_opt = {
           let st = self.inner.lock().await;
           st.warm_pool.get(&target_id).map(|e| e.webview_label.clone())
         };
         let Some(label) = label_opt else {
-          return Ok(json!({ "ok": false, "error": "账号容器尚未启动" }));
+          return Ok(json!({ "ok": false, "error": "The account container has not started yet" }));
         };
         let Some(wv) = app.get_webview(&label) else {
-          return Ok(json!({ "ok": false, "error": "账号视图不可用" }));
+          return Ok(json!({ "ok": false, "error": "Account view unavailable" }));
         };
         let val = Self::eval_json(&wv, muse_scripts::RELAY_READ_CHAT_JS)
           .await
@@ -4343,21 +4349,21 @@ impl AppManager {
         let suggested_name = arg2.as_str().unwrap_or("muse-output").trim();
         let safe_name = if suggested_name.is_empty() { "muse-output" } else { suggested_name };
         if target_id.is_empty() {
-          return Ok(json!({ "ok": false, "error": "缺少目标账号 ID" }));
+          return Ok(json!({ "ok": false, "error": "Missing target account ID" }));
         }
         let lower = media_url.to_ascii_lowercase();
         if !(lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("data:image/")) {
-          return Ok(json!({ "ok": false, "error": "不支持的媒体链接协议" }));
+          return Ok(json!({ "ok": false, "error": "Unsupported media link protocol" }));
         }
         let label_opt = {
           let st = self.inner.lock().await;
           st.warm_pool.get(&target_id).map(|e| e.webview_label.clone())
         };
         let Some(label) = label_opt else {
-          return Ok(json!({ "ok": false, "error": "账号容器尚未启动" }));
+          return Ok(json!({ "ok": false, "error": "The account container has not started yet" }));
         };
         let Some(wv) = app.get_webview(&label) else {
-          return Ok(json!({ "ok": false, "error": "账号视图不可用" }));
+          return Ok(json!({ "ok": false, "error": "Account view unavailable" }));
         };
         let url_json = serde_json::to_string(&media_url).unwrap_or_else(|_| "\"\"".into());
         let name_json = serde_json::to_string(safe_name).unwrap_or_else(|_| "\"muse-output\"".into());
@@ -4383,7 +4389,7 @@ impl AppManager {
         );
         let res = Self::eval_json(&wv, &js)
           .await
-          .unwrap_or_else(|| json!({ "ok": false, "error": "触发下载失败" }));
+          .unwrap_or_else(|| json!({ "ok": false, "error": "Failed to trigger the download" }));
         Ok(res)
       }
 
@@ -4469,7 +4475,7 @@ impl AppManager {
 
       "exportActiveConversation" => {
         let Some(wv) = self.active_muse_webview(app).await else {
-          return Err("请先打开一个 Muse 账号会话".into());
+          return Err("Please open a Muse account session first".into());
         };
         let mut val = Self::eval_json(&wv, muse_scripts::RELAY_READ_CHAT_JS)
           .await
@@ -4496,19 +4502,19 @@ impl AppManager {
           })
           .collect();
         if clean_msgs.is_empty() {
-          return Err("当前页面未检测到可导出的对话消息".into());
+          return Err("No exportable conversation messages were detected on the current page".into());
         }
         let title = val
           .get("title")
           .and_then(|v| v.as_str())
           .filter(|s| !s.trim().is_empty())
-          .unwrap_or("Muse 对话导出");
+          .unwrap_or("Muse conversation export");
         let url = val
           .get("url")
           .and_then(|v| v.as_str())
           .filter(|s| !s.trim().is_empty())
           .unwrap_or("https://muse.ai/");
-        let mut md = format!("# {title}\n\n- 页面：{url}\n\n---\n\n");
+        let mut md = format!("# {title}\n\n- Page: {url}\n\n---\n\n");
         for (role, txt) in &clean_msgs {
           md.push_str(&format!("### {role}\n\n{txt}\n\n"));
         }
@@ -4517,10 +4523,10 @@ impl AppManager {
           .add_filter("Markdown", &["md"])
           .save_file()
         {
-          fs::write(&save_path, md).map_err(|e| format!("保存失败：{e}"))?;
+          fs::write(&save_path, md).map_err(|e| format!("Failed to save: {e}"))?;
           {
             let mut st = self.inner.lock().await;
-            st.notice = Some(format!("已导出 {} 条对话", clean_msgs.len()));
+            st.notice = Some(format!("Exported {} messages", clean_msgs.len()));
           }
           self.emit_snapshot(app).await;
           return Ok(json!({ "savedPath": save_path.to_string_lossy(), "messageCount": clean_msgs.len() }));
@@ -4544,7 +4550,7 @@ impl AppManager {
         let name = arg0.as_str().unwrap_or("").trim().to_string();
         let members: Vec<MemberKey> = serde_json::from_value(arg1).unwrap_or_default();
         if name.is_empty() || members.is_empty() {
-          return Err("群聊名称和成员不能为空".into());
+          return Err("Group chat name and members cannot be empty".into());
         }
         {
           let mut st = self.inner.lock().await;
@@ -4573,12 +4579,12 @@ impl AppManager {
       }
 
       "updateGroupChat" => {
-        let gid = arg0.as_str().ok_or("缺少群聊 ID")?;
+        let gid = arg0.as_str().ok_or("Missing group chat ID")?;
         let name = arg1.as_str().unwrap_or("").trim().to_string();
         let members: Vec<MemberKey> = serde_json::from_value(arg2).unwrap_or_default();
         {
           let mut st = self.inner.lock().await;
-          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("群聊不存在")?;
+          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("Group chat not found")?;
           if !name.is_empty() { g.name = name; }
           if !members.is_empty() { g.members = members; }
         }
@@ -4586,7 +4592,7 @@ impl AppManager {
       }
 
       "deleteGroupChat" => {
-        let gid = arg0.as_str().ok_or("缺少群聊 ID")?;
+        let gid = arg0.as_str().ok_or("Missing group chat ID")?;
         let stop_targets = {
           let mut st = self.inner.lock().await;
           let targets = Self::cancel_group_tasks_locked(&mut st, gid);
@@ -4607,13 +4613,13 @@ impl AppManager {
       }
 
       "updateGroupKnowledge" => {
-        let gid = arg0.get("groupId").and_then(|v| v.as_str()).ok_or("缺少 groupId")?;
+        let gid = arg0.get("groupId").and_then(|v| v.as_str()).ok_or("Missing groupId")?;
         let ctx = arg0.get("sharedContext").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let skills: Vec<GroupSharedSkill> = serde_json::from_value(arg0.get("sharedSkills").cloned().unwrap_or(json!([]))).unwrap_or_default();
         let roles: Vec<GroupMemberRole> = serde_json::from_value(arg0.get("memberRoles").cloned().unwrap_or(json!([]))).unwrap_or_default();
         {
           let mut st = self.inner.lock().await;
-          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("群聊不存在")?;
+          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("Group chat not found")?;
           g.shared_context = ctx;
           g.shared_skills = skills;
           g.member_roles = roles;
@@ -4622,7 +4628,7 @@ impl AppManager {
       }
 
       "appendGroupSharedContext" => {
-        let gid = arg0.as_str().ok_or("缺少群聊 ID")?;
+        let gid = arg0.as_str().ok_or("Missing group chat ID")?;
         let snippet = arg1.as_str().unwrap_or("").trim();
         if !snippet.is_empty() {
           let mut st = self.inner.lock().await;
@@ -4637,22 +4643,22 @@ impl AppManager {
       }
 
       "pinLatestRoundConclusion" => {
-        let gid = arg0.as_str().ok_or("缺少群聊 ID")?;
+        let gid = arg0.as_str().ok_or("Missing group chat ID")?;
         {
           let mut st = self.inner.lock().await;
-          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("群聊不存在")?;
-          let summary = summarize_latest_round(g).ok_or("当前没有可沉淀的完整回复")?;
+          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("Group chat not found")?;
+          let summary = summarize_latest_round(g).ok_or("There is no complete reply to distill right now")?;
           if !g.shared_context.trim().is_empty() {
             g.shared_context.push_str("\n\n");
           }
           g.shared_context.push_str(&summary);
-          st.notice = Some("已将本轮结论沉淀至群聊共享上下文".into());
+          st.notice = Some("Saved this round's conclusions to the group chat's shared context".into());
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
 
       "updateGroupWorkflow" => {
-        let gid = arg0.as_str().ok_or("缺少群聊 ID")?;
+        let gid = arg0.as_str().ok_or("Missing group chat ID")?;
         let raw_mode = arg1.as_str().unwrap_or("parallel");
         let mode = match raw_mode {
           "parallel" | "review" | "a2a_relay" | "commander" => raw_mode.to_string(),
@@ -4661,7 +4667,7 @@ impl AppManager {
         let hops = arg2.as_i64().unwrap_or(2).clamp(1, 5) as i32;
         {
           let mut st = self.inner.lock().await;
-          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("群聊不存在")?;
+          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("Group chat not found")?;
           g.workflow_mode = mode;
           g.max_relay_hops = hops;
         }
@@ -4669,12 +4675,12 @@ impl AppManager {
       }
 
       "startGroupNewTopic" => {
-        let gid = arg0.as_str().ok_or("缺少群聊 ID")?;
+        let gid = arg0.as_str().ok_or("Missing group chat ID")?;
         let keep_ctx = arg1.as_bool().unwrap_or(true);
         let stop_targets = {
           let mut st = self.inner.lock().await;
           let targets = Self::cancel_group_tasks_locked(&mut st, gid);
-          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("群聊不存在")?;
+          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("Group chat not found")?;
           let cleared_ids: Vec<String> = g.messages.iter().map(|m| m.id.clone()).collect();
           g.messages.clear();
           g.thread_bindings.clear();
@@ -4692,7 +4698,7 @@ impl AppManager {
       }
 
       "sendGroupMessage" => {
-        let gid = arg0.get("groupId").and_then(|v| v.as_str()).ok_or("缺少 groupId")?.to_string();
+        let gid = arg0.get("groupId").and_then(|v| v.as_str()).ok_or("Missing groupId")?.to_string();
         let content = arg0.get("content").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         let targets: Option<Vec<MemberKey>> = arg0.get("targetMembers").and_then(|v| serde_json::from_value(v.clone()).ok());
         let auto_ch: Option<Vec<String>> = arg0.get("autoChannels").and_then(|v| serde_json::from_value(v.clone()).ok());
@@ -4726,41 +4732,41 @@ impl AppManager {
       }
 
       "stopGroupGeneration" => {
-        let gid = arg0.as_str().ok_or("缺少 groupId")?.to_string();
+        let gid = arg0.as_str().ok_or("Missing groupId")?.to_string();
         let snap = self.stop_group_generation(app, &gid).await;
         Ok(serde_json::to_value(snap).unwrap())
       }
 
       "saveGroupShareImage" => {
-        let data_url = arg0.as_str().ok_or("缺少图片数据")?;
+        let data_url = arg0.as_str().ok_or("Missing image data")?;
         let suggested = arg1.as_str().unwrap_or("muse-group-share.png");
         self.save_group_share_image(app, data_url, suggested).await
       }
 
       "saveGroupMarkdown" => {
-        let md_content = arg0.as_str().ok_or("缺少 Markdown 内容")?;
+        let md_content = arg0.as_str().ok_or("Missing Markdown content")?;
         let suggested = arg1.as_str().unwrap_or("muse-group-chat.md");
         self.save_group_markdown(app, md_content, suggested).await
       }
 
       "retryGroupMessage" => {
-        let gid = arg0.as_str().ok_or("缺少 groupId")?.to_string();
-        let mid = arg1.as_str().ok_or("缺少 messageId")?.to_string();
+        let gid = arg0.as_str().ok_or("Missing groupId")?.to_string();
+        let mid = arg1.as_str().ok_or("Missing messageId")?.to_string();
         let snap = self.retry_group_message(app, gid, mid).await?;
         Ok(serde_json::to_value(snap).unwrap())
       }
 
       "skipGroupMessage" => {
-        let gid = arg0.as_str().ok_or("缺少 groupId")?.to_string();
-        let mid = arg1.as_str().ok_or("缺少 messageId")?.to_string();
+        let gid = arg0.as_str().ok_or("Missing groupId")?.to_string();
+        let mid = arg1.as_str().ok_or("Missing messageId")?.to_string();
         let snap = self.skip_group_message(app, gid, mid).await?;
         Ok(serde_json::to_value(snap).unwrap())
       }
 
       "rerouteGroupMessage" => {
-        let gid = arg0.as_str().ok_or("缺少 groupId")?.to_string();
-        let mid = arg1.as_str().ok_or("缺少 messageId")?.to_string();
-        let target_acc_id = arg2.as_str().ok_or("缺少 targetAccountId")?.to_string();
+        let gid = arg0.as_str().ok_or("Missing groupId")?.to_string();
+        let mid = arg1.as_str().ok_or("Missing messageId")?.to_string();
+        let target_acc_id = arg2.as_str().ok_or("Missing targetAccountId")?.to_string();
         let snap = self.reroute_group_message(app, gid, mid, target_acc_id).await?;
         Ok(serde_json::to_value(snap).unwrap())
       }
@@ -4770,7 +4776,7 @@ impl AppManager {
         let id = arg0.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from);
         let kind = arg0.get("kind").and_then(|v| v.as_str()).unwrap_or("openai_api").to_string();
         let name = arg0.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        if name.is_empty() { return Err("名称不能为空".into()); }
+        if name.is_empty() { return Err("Name cannot be empty".into()); }
         let rec = ExternalAgentRecord {
           id: id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
           kind,
@@ -4795,7 +4801,7 @@ impl AppManager {
       }
 
       "deleteExternalAgent" => {
-        let id = arg0.as_str().ok_or("缺少外部成员 ID")?;
+        let id = arg0.as_str().ok_or("Missing external member ID")?;
         {
           let mut st = self.inner.lock().await;
           st.store.external_agents.retain(|e| e.id != id);
@@ -4828,10 +4834,10 @@ impl AppManager {
           arg0.get("baseUrl").and_then(|v| v.as_str()).unwrap_or(""),
         );
         if name.is_empty() {
-          return Err("供应商名称不能为空".into());
+          return Err("Provider name cannot be empty".into());
         }
         if base_url.is_empty() {
-          return Err("Base URL 不能为空".into());
+          return Err("Base URL cannot be empty".into());
         }
         let id = arg0
           .get("id")
@@ -4919,13 +4925,13 @@ impl AppManager {
       }
 
       "deleteMuseCodeProvider" => {
-        let id = arg0.as_str().ok_or("缺少供应商 ID")?;
+        let id = arg0.as_str().ok_or("Missing provider ID")?;
         {
           let mut st = self.inner.lock().await;
           let before = st.store.muse_code_providers.len();
           st.store.muse_code_providers.retain(|p| p.id != id);
           if st.store.muse_code_providers.len() == before {
-            return Err("供应商不存在".into());
+            return Err("Provider not found".into());
           }
           if st.store.active_muse_code_provider_id.as_deref() == Some(id) {
             st.store.active_muse_code_provider_id = Some("official".to_string());
@@ -4944,7 +4950,7 @@ impl AppManager {
             muse_code::apply_provider(None, None)?;
             st.store.active_muse_code_provider_id = Some("official".to_string());
             self.muse_code_proxy.set_active_provider(None);
-            st.notice = Some("已切回 Muse Code 官方默认模式".to_string());
+            st.notice = Some("Switched back to the official default Muse Code mode".to_string());
             false
           } else {
             let rec = st
@@ -4953,15 +4959,15 @@ impl AppManager {
               .iter()
               .find(|p| p.id == id)
               .cloned()
-              .ok_or("供应商不存在")?;
+              .ok_or("Provider not found")?;
             self.muse_code_proxy.set_active_provider(Some(rec.clone()));
             if st.store.muse_code_proxy_enabled {
               let p_url = self.muse_code_proxy.status().base_url;
               muse_code::apply_provider(Some(&rec), Some(&p_url))?;
-              st.notice = Some(format!("Muse Code 已通过本机回环热切到 {}（Key 不落盘 + 精确用量统计）", rec.name));
+              st.notice = Some(format!("Muse Code hot-switched to {} via the local loopback (key never written to disk + precise usage tracking)", rec.name));
             } else {
               muse_code::apply_provider(Some(&rec), None)?;
-              st.notice = Some(format!("Muse Code 已直连切换到 {}", rec.name));
+              st.notice = Some(format!("Muse Code switched directly to {}", rec.name));
             }
             st.store.active_muse_code_provider_id = Some(rec.id.clone());
             st.store.muse_code_proxy_enabled
@@ -4999,9 +5005,9 @@ impl AppManager {
             }
           }
           st.notice = Some(if enabled_now {
-            format!("已开启 Muse Code 本机回环转发（127.0.0.1:{}）", port_now)
+            format!("Muse Code local loopback forwarding turned on (127.0.0.1:{})", port_now)
           } else {
-            "已关闭本机回环转发，切回直连配置模式".to_string()
+            "Local loopback forwarding turned off; switched back to direct configuration mode".to_string()
           });
         }
         self.configure_muse_code_proxy(app).await;
@@ -5014,9 +5020,9 @@ impl AppManager {
         {
           let mut st = self.inner.lock().await;
           st.notice = Some(match scope {
-            "muse" => "已清空 Muse 账号统计".to_string(),
-            "byok" => "已清空站外 BYOK 统计".to_string(),
-            _ => "已清空全部用量统计".to_string(),
+            "muse" => "Cleared Muse account statistics".to_string(),
+            "byok" => "Cleared external BYOK statistics".to_string(),
+            _ => "Cleared all usage statistics".to_string(),
           });
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
@@ -5070,7 +5076,7 @@ impl AppManager {
         {
           let mut st = self.inner.lock().await;
           st.store.active_muse_code_provider_id = None;
-          st.notice = Some("已从自动备份恢复 Muse Code 原始 settings.json".to_string());
+          st.notice = Some("Restored the original Muse Code settings.json from the automatic backup".to_string());
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
@@ -5084,7 +5090,7 @@ impl AppManager {
       "upsertSkill" => {
         let id = arg0.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from);
         let name = arg0.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        if name.is_empty() { return Err("Skill 名称不能为空".into()); }
+        if name.is_empty() { return Err("Skill name cannot be empty".into()); }
         let raw_slug = arg0.get("slug").and_then(|v| v.as_str()).unwrap_or("").trim();
         let slug = if raw_slug.is_empty() { slugify_skill_name(&name) } else { slugify_skill_name(raw_slug) };
         let rec = SkillRecord {
@@ -5092,7 +5098,7 @@ impl AppManager {
           name,
           slug,
           description: arg0.get("description").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-          category: arg0.get("category").and_then(|v| v.as_str()).unwrap_or("自定义").to_string(),
+          category: arg0.get("category").and_then(|v| v.as_str()).unwrap_or("Custom").to_string(),
           content: arg0.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string(),
           enabled: arg0.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
           scope: arg0.get("scope").and_then(|v| v.as_str()).unwrap_or("global").to_string(),
@@ -5113,7 +5119,7 @@ impl AppManager {
       }
 
       "toggleSkill" => {
-        let id = arg0.as_str().ok_or("缺少 Skill ID")?;
+        let id = arg0.as_str().ok_or("Missing Skill ID")?;
         let en = arg1.as_bool().unwrap_or(true);
         {
           let mut st = self.inner.lock().await;
@@ -5126,7 +5132,7 @@ impl AppManager {
       }
 
       "deleteSkill" => {
-        let id = arg0.as_str().ok_or("缺少 Skill ID")?;
+        let id = arg0.as_str().ok_or("Missing Skill ID")?;
         {
           let mut st = self.inner.lock().await;
           st.store.skills.retain(|s| s.id != id);
@@ -5154,7 +5160,7 @@ impl AppManager {
               imported += 1;
             }
           }
-          st.notice = Some(format!("已导入 {imported} 个 SKILL.md"));
+          st.notice = Some(format!("Imported {imported} SKILL.md file(s)"));
         }
         self.sync_plugins_to_all(app).await;
         let snap = self.persist_and_emit(app).await;
@@ -5183,7 +5189,7 @@ impl AppManager {
             }
           }
           st.store.settings.skills_watch_dir = dir.to_string_lossy().to_string();
-          st.notice = Some(format!("已从目录扫描导入 {count} 个 Skill"));
+          st.notice = Some(format!("Scanned the directory and imported {count} skill(s)"));
         }
         self.sync_plugins_to_all(app).await;
         let snap = self.persist_and_emit(app).await;
@@ -5191,7 +5197,7 @@ impl AppManager {
       }
 
       "exportSkillMarkdown" => {
-        let id = arg0.as_str().ok_or("缺少 Skill ID")?;
+        let id = arg0.as_str().ok_or("Missing Skill ID")?;
         let sk = self
           .inner
           .lock()
@@ -5201,7 +5207,7 @@ impl AppManager {
           .iter()
           .find(|s| s.id == id)
           .cloned()
-          .ok_or("技能不存在")?;
+          .ok_or("Skill not found")?;
         if let Some(path) = rfd::FileDialog::new()
           .set_file_name(&format!("{}-SKILL.md", sk.slug))
           .save_file()
@@ -5213,12 +5219,12 @@ impl AppManager {
       }
 
       "attachSkillToGroup" => {
-        let sid = arg0.as_str().ok_or("缺少 skillId")?;
-        let gid = arg1.as_str().ok_or("缺少 groupId")?;
+        let sid = arg0.as_str().ok_or("Missing skillId")?;
+        let gid = arg1.as_str().ok_or("Missing groupId")?;
         {
           let mut st = self.inner.lock().await;
-          let sk = st.store.skills.iter().find(|s| s.id == sid).cloned().ok_or("技能不存在")?;
-          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("群聊不存在")?;
+          let sk = st.store.skills.iter().find(|s| s.id == sid).cloned().ok_or("Skill not found")?;
+          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("Group chat not found")?;
           if let Some(existing) = g.shared_skills.iter_mut().find(|x| x.name == sk.name) {
             existing.content = sk.content;
             existing.enabled = true;
@@ -5232,17 +5238,17 @@ impl AppManager {
               global_skill_id: Some(sk.id),
             });
           }
-          st.notice = Some(format!("已将「{}」挂载到群聊", sk.name));
+          st.notice = Some(format!("Attached '{}' to the group chat", sk.name));
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
 
       "togglePlugin" => {
-        let pid = arg0.as_str().ok_or("缺少 pluginId")?;
+        let pid = arg0.as_str().ok_or("Missing pluginId")?;
         let en = arg1.as_bool().unwrap_or(true);
         {
           let mut st = self.inner.lock().await;
-          let pl = st.store.plugins.iter_mut().find(|p| p.id == pid).ok_or("插件不存在")?;
+          let pl = st.store.plugins.iter_mut().find(|p| p.id == pid).ok_or("Plugin not found")?;
           pl.enabled = en;
           if pid == "builtin-auto-approve" {
             st.store.settings.auto_approve = en;
@@ -5258,10 +5264,10 @@ impl AppManager {
       }
 
       "updatePluginConfig" => {
-        let pid = arg0.as_str().ok_or("缺少 pluginId")?;
+        let pid = arg0.as_str().ok_or("Missing pluginId")?;
         {
           let mut st = self.inner.lock().await;
-          let pl = st.store.plugins.iter_mut().find(|p| p.id == pid).ok_or("插件不存在")?;
+          let pl = st.store.plugins.iter_mut().find(|p| p.id == pid).ok_or("Plugin not found")?;
           if let Some(obj) = arg1.as_object() {
             for (k, v) in obj {
               pl.config.insert(k.clone(), v.clone());
@@ -5311,7 +5317,7 @@ impl AppManager {
               );
             }
           }
-          st.notice = Some(format!("已安装插件「{}」", pl.name));
+          st.notice = Some(format!("Installed plugin '{}'", pl.name));
         }
         self.sync_plugins_to_all(app).await;
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
@@ -5329,8 +5335,8 @@ impl AppManager {
       }
 
       "exportPluginJson" => {
-        let pid = arg0.as_str().ok_or("缺少 pluginId")?;
-        let pl = self.inner.lock().await.store.plugins.iter().find(|p| p.id == pid).cloned().ok_or("插件不存在")?;
+        let pid = arg0.as_str().ok_or("Missing pluginId")?;
+        let pl = self.inner.lock().await.store.plugins.iter().find(|p| p.id == pid).cloned().ok_or("Plugin not found")?;
         if let Some(path) = rfd::FileDialog::new().set_file_name(&format!("{}.muse-plugin.json", pl.id)).save_file() {
           fs::write(&path, serde_json::to_string_pretty(&pl).unwrap()).map_err(|e| e.to_string())?;
           return Ok(json!({ "savedPath": path.to_string_lossy() }));
@@ -5339,12 +5345,12 @@ impl AppManager {
       }
 
       "deletePlugin" => {
-        let pid = arg0.as_str().ok_or("缺少 pluginId")?;
+        let pid = arg0.as_str().ok_or("Missing pluginId")?;
         {
           let mut st = self.inner.lock().await;
-          let idx = st.store.plugins.iter().position(|p| p.id == pid).ok_or("插件不存在")?;
+          let idx = st.store.plugins.iter().position(|p| p.id == pid).ok_or("Plugin not found")?;
           if st.store.plugins[idx].builtin {
-            return Err("内置插件不支持删除".into());
+            return Err("Built-in plugins cannot be deleted".into());
           }
           st.store.plugins.remove(idx);
           st.store.skills.retain(|s| s.plugin_id.as_deref() != Some(pid));
@@ -5354,18 +5360,18 @@ impl AppManager {
       }
 
       "runPluginWebhook" => {
-        let pid = arg0.as_str().ok_or("缺少 pluginId")?;
-        let wid = arg1.as_str().ok_or("缺少 webhookId")?;
+        let pid = arg0.as_str().ok_or("Missing pluginId")?;
+        let wid = arg1.as_str().ok_or("Missing webhookId")?;
         let input = arg2.as_str().unwrap_or("");
         let (action, acc_name) = {
           let st = self.inner.lock().await;
-          let pl = st.store.plugins.iter().find(|p| p.id == pid && p.enabled).ok_or("插件未启用")?;
+          let pl = st.store.plugins.iter().find(|p| p.id == pid && p.enabled).ok_or("Plugin is not enabled")?;
           let act = pl
             .webhooks
             .as_ref()
             .and_then(|w| w.iter().find(|x| x.id == wid))
             .cloned()
-            .ok_or("Webhook 不存在")?;
+            .ok_or("Webhook not found")?;
           let acc = st
             .store
             .accounts
@@ -5390,12 +5396,12 @@ impl AppManager {
         let arr: Vec<SiteAdapterConfig> = if raw.is_empty() {
           vec![]
         } else {
-          serde_json::from_str(raw).map_err(|_| "站点适配 JSON 格式无效".to_string())?
+          serde_json::from_str(raw).map_err(|_| "Invalid site adapter JSON format".to_string())?
         };
         {
           let mut st = self.inner.lock().await;
           st.store.site_adapter_overrides = arr;
-          st.notice = Some("已更新站点适配规则".into());
+          st.notice = Some("Site adapter rules updated".into());
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
@@ -5404,7 +5410,7 @@ impl AppManager {
         {
           let mut st = self.inner.lock().await;
           st.store.site_adapter_overrides.clear();
-          st.notice = Some("已恢复默认 Muse 站点适配规则".into());
+          st.notice = Some("Restored the default Muse site adapter rules".into());
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
@@ -5512,12 +5518,12 @@ impl AppManager {
             .download_url
             .clone()
             .filter(|u| !u.is_empty())
-            .ok_or("当前 Release 暂未包含 Windows 安装包，请点「前往 GitHub」手动下载")?;
+            .ok_or("The current release does not include a Windows installer yet; please click 'Go to GitHub' to download it manually")?;
           let sz = st.update_state.asset_size;
           let sha = st.update_state.asset_sha256.clone();
           st.update_state.status = "downloading".into();
           st.update_state.progress = 0.05;
-          st.update_state.message = Some("正在下载 Windows 安装包…".into());
+          st.update_state.message = Some("Downloading the Windows installer…".into());
           (url, sz, sha)
         };
         self.emit_snapshot(app).await;
@@ -5571,7 +5577,7 @@ impl AppManager {
           fs::write(&path, serde_json::to_string_pretty(&env).unwrap()).map_err(|e| e.to_string())?;
           {
             let mut st = self.inner.lock().await;
-            st.notice = Some(format!("已加密导出 {} 个账号", env.summary.account_count));
+            st.notice = Some(format!("Exported {} account(s) with encryption", env.summary.account_count));
           }
           self.emit_snapshot(app).await;
           return Ok(json!({
@@ -5637,7 +5643,7 @@ impl AppManager {
             if st.active_account_id.is_none() {
               st.active_account_id = st.store.accounts.first().map(|a| a.id.clone());
             }
-            st.notice = Some(format!("已导入 {count} 个旧版账号"));
+            st.notice = Some(format!("Imported {count} legacy account(s)"));
           }
           let active_id = self.inner.lock().await.active_account_id.clone();
           for (acc_id, cookies) in pending_cookies {
@@ -5654,7 +5660,7 @@ impl AppManager {
       }
 
       "testWebDav" => {
-        let cfg: WebDavConfig = serde_json::from_value(arg0).map_err(|_| "WebDAV 配置无效")?;
+        let cfg: WebDavConfig = serde_json::from_value(arg0).map_err(|_| "Invalid WebDAV configuration")?;
         {
           let mut st = self.inner.lock().await;
           st.store.settings.webdav = cfg.clone();
@@ -5665,7 +5671,7 @@ impl AppManager {
       }
 
       "pushWebDav" => {
-        let cfg: WebDavConfig = serde_json::from_value(arg0).map_err(|_| "WebDAV 配置无效")?;
+        let cfg: WebDavConfig = serde_json::from_value(arg0).map_err(|_| "Invalid WebDAV configuration")?;
         let pass = arg1.as_str().unwrap_or("");
         {
           let mut st = self.inner.lock().await;
@@ -5677,14 +5683,14 @@ impl AppManager {
         let res = push_encrypted_webdav(&cfg, &payload, pass).await?;
         {
           let mut st = self.inner.lock().await;
-          st.notice = Some(format!("已加密上传 {} 个账号至 WebDAV", res.account_count));
+          st.notice = Some(format!("Uploaded {} account(s) to WebDAV with encryption", res.account_count));
         }
         self.emit_snapshot(app).await;
         Ok(serde_json::to_value(res).unwrap())
       }
 
       "pullWebDav" => {
-        let cfg: WebDavConfig = serde_json::from_value(arg0).map_err(|_| "WebDAV 配置无效")?;
+        let cfg: WebDavConfig = serde_json::from_value(arg0).map_err(|_| "Invalid WebDAV configuration")?;
         let pass = arg1.as_str().unwrap_or("");
         {
           let mut st = self.inner.lock().await;
@@ -5698,7 +5704,7 @@ impl AppManager {
         Ok(json!({ "snapshot": snap, "summary": summary }))
       }
 
-      _ => Err(format!("未知方法: {method}")),
+      _ => Err(format!("Unknown method: {method}")),
     }
   }
 
@@ -6073,7 +6079,7 @@ impl AppManager {
       ));
     }
     if usable.is_empty() {
-      return Err(format!("渠道「{channel}」下暂无可用成员"));
+      return Err(format!("No available members in channel '{channel}'"));
     }
     let sticky_k = format!("{}:{channel}", group.id);
     if let Some(sk) = st.sticky_channel_account.get(&sticky_k) {
@@ -6124,7 +6130,7 @@ impl AppManager {
   ) -> String {
     let base = content.trim();
     let text = if base.is_empty() && has_attachments {
-      "请查看并分析附图内容。"
+      "Please look at and analyze the attached image(s)."
     } else {
       base
     };
@@ -6132,8 +6138,8 @@ impl AppManager {
       let snip: String = q.snippet.trim().chars().take(320).collect();
       if !snip.is_empty() {
         let who = q.sender_name.trim();
-        let label = if who.is_empty() { "历史消息" } else { who };
-        return format!("[引用「{label}」的发言]\n{snip}\n\n{text}");
+        let label = if who.is_empty() { "Earlier message" } else { who };
+        return format!("[Quoting a message from '{label}']\n{snip}\n\n{text}");
       }
     }
     text.to_string()
@@ -6267,7 +6273,7 @@ impl AppManager {
           }
         }
       }
-      st.notice = Some("已停止本轮群聊生成".into());
+      st.notice = Some("Stopped this round of group chat generation".into());
       targets
     };
     Self::dispatch_stop_to_webviews(app, stop_targets);
@@ -6284,17 +6290,17 @@ impl AppManager {
     let trimmed = data_url.trim();
     let lower_prefix = trimmed.get(..22).unwrap_or("").to_ascii_lowercase();
     if lower_prefix != "data:image/png;base64," {
-      return Err("仅支持保存 PNG 图片".into());
+      return Err("Only PNG images can be saved".into());
     }
     let b64 = &trimmed[22..];
     if b64.len() > 34_000_000 {
-      return Err("图片数据超出大小限制".into());
+      return Err("Image data exceeds the size limit".into());
     }
     let png_bytes = base64::engine::general_purpose::STANDARD
       .decode(b64)
-      .map_err(|_| "图片 Base64 数据无效".to_string())?;
+      .map_err(|_| "Invalid image Base64 data".to_string())?;
     if png_bytes.len() < 8 || !png_bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-      return Err("图片数据无效或不是有效的 PNG 文件".into());
+      return Err("The image data is invalid or is not a valid PNG file".into());
     }
     let clean_raw: String = suggested_name
       .chars()
@@ -6338,14 +6344,14 @@ impl AppManager {
         .set_file_name(&file_name)
         .save_file();
       if let Some(p) = path {
-        fs::write(&p, &png_bytes).map_err(|e| format!("保存图片失败：{e}"))?;
+        fs::write(&p, &png_bytes).map_err(|e| format!("Failed to save the image: {e}"))?;
         Ok(Some(p))
       } else {
         Ok(None)
       }
     })
     .await
-    .map_err(|e| format!("打开保存对话框失败：{e}"))??;
+    .map_err(|e| format!("Failed to open the save dialog: {e}"))??;
     if let Some(path) = saved {
       let fname = path
         .file_name()
@@ -6353,7 +6359,7 @@ impl AppManager {
         .unwrap_or("muse-group-share.png")
         .to_string();
       {
-        self.inner.lock().await.notice = Some(format!("长图已保存至 {fname}"));
+        self.inner.lock().await.notice = Some(format!("Long image saved to {fname}"));
       }
       self.emit_snapshot(app).await;
       Ok(json!({ "savedPath": path.to_string_lossy().to_string() }))
@@ -6411,14 +6417,14 @@ impl AppManager {
         .set_file_name(&file_name)
         .save_file();
       if let Some(p) = path {
-        fs::write(&p, &md_bytes).map_err(|e| format!("保存 Markdown 失败：{e}"))?;
+        fs::write(&p, &md_bytes).map_err(|e| format!("Failed to save the Markdown: {e}"))?;
         Ok(Some(p))
       } else {
         Ok(None)
       }
     })
     .await
-    .map_err(|e| format!("打开保存对话框失败：{e}"))??;
+    .map_err(|e| format!("Failed to open the save dialog: {e}"))??;
     if let Some(path) = saved {
       let fname = path
         .file_name()
@@ -6426,7 +6432,7 @@ impl AppManager {
         .unwrap_or("muse-group-chat.md")
         .to_string();
       {
-        self.inner.lock().await.notice = Some(format!("Markdown 已保存至 {fname}"));
+        self.inner.lock().await.notice = Some(format!("Markdown saved to {fname}"));
       }
       self.emit_snapshot(app).await;
       Ok(json!({ "savedPath": path.to_string_lossy().to_string() }))
@@ -6449,7 +6455,7 @@ impl AppManager {
   ) -> Result<ManagerSnapshot, String> {
     let attachments = Self::validate_group_attachments(raw_attachments);
     if content.is_empty() && attachments.is_empty() {
-      return Err("发送内容不能为空".into());
+      return Err("Message content cannot be empty".into());
     }
     let total_rounds = discussion_rounds.clamp(1, 5);
     let clean_quote = raw_quote.and_then(|q| {
@@ -6468,7 +6474,7 @@ impl AppManager {
 
     let (workflow_mode, jobs, run_gen, cancel_flag, cancel_notify, total_rounds, reserved_muse_keys) = {
       let mut st = self.inner.lock().await;
-      let g_idx = st.store.group_chats.iter().position(|g| g.id == group_id).ok_or("未找到群聊")?;
+      let g_idx = st.store.group_chats.iter().position(|g| g.id == group_id).ok_or("Group chat not found")?;
       let g_clone = st.store.group_chats[g_idx].clone();
       let eff_rounds = if g_clone.workflow_mode == "a2a_relay" {
         1
@@ -6477,7 +6483,7 @@ impl AppManager {
       };
       let eligible = Self::eligible_members_locked(&st, &g_clone);
       if eligible.is_empty() {
-        return Err("当前群聊没有可用的在线成员".into());
+        return Err("This group chat has no available online members".into());
       }
       let parsed = parse_at_mentions(&content, &eligible);
       let mut dispatch_list: Vec<(EligibleMember, Option<String>)> = Vec::new();
@@ -6515,13 +6521,13 @@ impl AppManager {
         id: uuid::Uuid::new_v4().to_string(),
         role: "user".into(),
         sender: None,
-        sender_name: "我".into(),
+        sender_name: "Me".into(),
         content: content.clone(),
         created_at_ms: ts,
         status: "done".into(),
         targets,
         error: None,
-        stage_label: if eff_rounds >= 2 { Some(format!("托管讨论 {eff_rounds} 轮")) } else { None },
+        stage_label: if eff_rounds >= 2 { Some(format!("Hosted discussion, {eff_rounds} rounds")) } else { None },
         hop_depth: 0,
         auto_routed_channel: None,
         attachments: attachments.clone(),
@@ -6532,13 +6538,13 @@ impl AppManager {
       let mut jobs: Vec<(EligibleMember, String, Option<String>)> = Vec::new();
       for (idx, (m, auto_ch)) in dispatch_list.into_iter().enumerate() {
         let stage = if g_clone.workflow_mode == "commander" && total >= 2 {
-          if idx == 0 { Some("指挥官派活".into()) } else { Some("专家执行".into()) }
+          if idx == 0 { Some("Commander assigns tasks".into()) } else { Some("Experts execute".into()) }
         } else if g_clone.workflow_mode == "review" && total >= 2 {
-          if idx == 0 { Some("方案初稿".into()) }
-          else if idx == total - 1 && total >= 3 { Some("综合定稿".into()) }
-          else { Some("交叉评审".into()) }
+          if idx == 0 { Some("Initial draft".into()) }
+          else if idx == total - 1 && total >= 3 { Some("Final synthesis".into()) }
+          else { Some("Cross-review".into()) }
         } else if eff_rounds >= 2 {
-          Some(format!("托管讨论 1/{eff_rounds}"))
+          Some(format!("Hosted discussion 1/{eff_rounds}"))
         } else {
           None
         };
@@ -6692,13 +6698,13 @@ impl AppManager {
   ) -> Result<ManagerSnapshot, String> {
     let (member, raw_content, auto_ch, attachments, run_gen, next_msg_gen, cancel_flag, cancel_notify) = {
       let mut st = self.inner.lock().await;
-      let g_idx = st.store.group_chats.iter().position(|g| g.id == group_id).ok_or("未找到群聊")?;
+      let g_idx = st.store.group_chats.iter().position(|g| g.id == group_id).ok_or("Group chat not found")?;
       let m_idx = st.store.group_chats[g_idx]
         .messages
         .iter()
         .position(|m| m.id == message_id && m.role == "assistant")
-        .ok_or("未找到可重试消息")?;
-      let sender = st.store.group_chats[g_idx].messages[m_idx].sender.clone().ok_or("缺少发送者")?;
+        .ok_or("No message available to retry")?;
+      let sender = st.store.group_chats[g_idx].messages[m_idx].sender.clone().ok_or("Missing sender")?;
       let alias = st.store.group_chats[g_idx].messages[m_idx].sender_name.clone();
       let auto_ch = st.store.group_chats[g_idx].messages[m_idx].auto_routed_channel.clone();
       let orig_user = st.store.group_chats[g_idx].messages[..m_idx]
@@ -6710,7 +6716,7 @@ impl AppManager {
       let user_atts = orig_user.as_ref().map(|m| m.attachments.clone()).unwrap_or_default();
       let user_quote = orig_user.as_ref().and_then(|m| m.quote.clone());
       if user_content.is_empty() && user_atts.is_empty() {
-        return Err("缺少原始提问".into());
+        return Err("Missing the original question".into());
       }
       let prompt_text = Self::effective_group_prompt(&user_content, user_quote.as_ref(), !user_atts.is_empty());
       let next_msg_gen = st.message_turn_gen.get(&message_id).copied().unwrap_or(0).saturating_add(1);
@@ -6740,12 +6746,12 @@ impl AppManager {
   ) -> Result<ManagerSnapshot, String> {
     let stop_targets = {
       let mut st = self.inner.lock().await;
-      let g_idx = st.store.group_chats.iter().position(|g| g.id == group_id).ok_or("未找到群聊")?;
+      let g_idx = st.store.group_chats.iter().position(|g| g.id == group_id).ok_or("Group chat not found")?;
       let m_idx = st.store.group_chats[g_idx]
         .messages
         .iter()
         .position(|m| m.id == message_id && m.role == "assistant")
-        .ok_or("未找到该消息")?;
+        .ok_or("Message not found")?;
       let next_msg_gen = st.message_turn_gen.get(&message_id).copied().unwrap_or(0).saturating_add(1);
       st.message_turn_gen.insert(message_id.clone(), next_msg_gen);
       let mut targets = Vec::new();
@@ -6757,7 +6763,7 @@ impl AppManager {
         }
       }
       st.store.group_chats[g_idx].messages[m_idx].status = "stopped".into();
-      st.store.group_chats[g_idx].messages[m_idx].error = Some("已跳过该成员".into());
+      st.store.group_chats[g_idx].messages[m_idx].error = Some("Skipped this member".into());
       targets
     };
     Self::dispatch_stop_to_webviews(app, stop_targets);
@@ -6773,19 +6779,19 @@ impl AppManager {
   ) -> Result<ManagerSnapshot, String> {
     let (member, raw_content, attachments, run_gen, next_msg_gen, cancel_flag, cancel_notify, stop_targets) = {
       let mut st = self.inner.lock().await;
-      let g_idx = st.store.group_chats.iter().position(|g| g.id == group_id).ok_or("未找到群聊")?;
+      let g_idx = st.store.group_chats.iter().position(|g| g.id == group_id).ok_or("Group chat not found")?;
       let m_idx = st.store.group_chats[g_idx]
         .messages
         .iter()
         .position(|m| m.id == message_id && m.role == "assistant")
-        .ok_or("未找到可换号补发的消息")?;
+        .ok_or("No message found that can be resent with another account")?;
       let target_alias = st
         .store
         .accounts
         .iter()
         .find(|a| a.id == target_account_id)
         .map(|a| a.alias.clone())
-        .ok_or("目标 Muse 账号不存在")?;
+        .ok_or("Target Muse account not found")?;
       let orig_user = st.store.group_chats[g_idx].messages[..m_idx]
         .iter()
         .rev()
@@ -6795,7 +6801,7 @@ impl AppManager {
       let user_atts = orig_user.as_ref().map(|m| m.attachments.clone()).unwrap_or_default();
       let user_quote = orig_user.as_ref().and_then(|m| m.quote.clone());
       if user_content.is_empty() && user_atts.is_empty() {
-        return Err("缺少原始提问".into());
+        return Err("Missing the original question".into());
       }
       let prompt_text = Self::effective_group_prompt(&user_content, user_quote.as_ref(), !user_atts.is_empty());
       let next_msg_gen = st.message_turn_gen.get(&message_id).copied().unwrap_or(0).saturating_add(1);
@@ -6936,7 +6942,7 @@ impl AppManager {
     else {
       if !self.is_group_run_cancelled(group_id, run_gen, cancel).await {
         for rest in worker_jobs {
-          self.update_msg(app, group_id, &rest.1, Some("error"), None, Some(Some("指挥官派活失败，专家任务已跳过".into())), true).await;
+          self.update_msg(app, group_id, &rest.1, Some("error"), None, Some(Some("The commander failed to assign tasks; expert tasks were skipped".into())), true).await;
         }
       }
       return vec![];
@@ -7054,7 +7060,7 @@ impl AppManager {
           status: "queued".into(),
           targets: vec![],
           error: None,
-          stage_label: Some("指挥官拍板".into()),
+          stage_label: Some("Commander decides".into()),
           hop_depth: 0,
           auto_routed_channel: commander_job.2.clone(),
           attachments: vec![],
@@ -7132,7 +7138,7 @@ impl AppManager {
             status: "queued".into(),
             targets: vec![],
             error: None,
-            stage_label: Some(format!("托管讨论 {round_idx}/{total_rounds}")),
+            stage_label: Some(format!("Hosted discussion {round_idx}/{total_rounds}")),
             hop_depth: 0,
             auto_routed_channel: ch.clone(),
             attachments: vec![],
@@ -7213,7 +7219,7 @@ impl AppManager {
     else {
       if !self.is_group_run_cancelled(group_id, run_gen, cancel).await {
         for rest in jobs.iter().skip(1) {
-          self.update_msg(app, group_id, &rest.1, Some("error"), None, Some(Some("初稿失败，评审已跳过".into())), true).await;
+          self.update_msg(app, group_id, &rest.1, Some("error"), None, Some(Some("The initial draft failed; the review was skipped".into())), true).await;
         }
       }
       return vec![];
@@ -7408,9 +7414,9 @@ impl AppManager {
               targets: vec![],
               error: None,
               stage_label: Some(if relayed_media.is_empty() {
-                format!("A2A 接力 #{}", hop_depth + 1)
+                format!("A2A relay #{}", hop_depth + 1)
               } else {
-                format!("A2A 媒体接力 #{}", hop_depth + 1)
+                format!("A2A media relay #{}", hop_depth + 1)
               }),
               hop_depth: hop_depth + 1,
               auto_routed_channel: None,
@@ -7429,10 +7435,10 @@ impl AppManager {
         let media_note = if relayed_media.is_empty() {
           String::new()
         } else {
-          format!("\n[已自动附带前序成员生成的 {} 张图片]", relayed_media.len())
+          format!("\n[{} image(s) generated by the previous member were attached automatically]", relayed_media.len())
         };
         let handoff = format!(
-          "前序成员「{}」向你接力：{}\n---\n{}\n---\n原始问题：{}",
+          "The previous member '{}' is handing off to you: {}\n---\n{}\n---\nOriginal question: {}",
           res_m.alias,
           media_note,
           res_reply.chars().take(3200).collect::<String>(),
@@ -7670,7 +7676,7 @@ impl AppManager {
 
     if member.key.kind == "api" || member.key.kind == "cli" {
       let Some(ext) = ext_agent else {
-        self.update_msg_checked(app, group_id, msg_id, expected_msg_gen, Some("error"), None, Some(Some("外部成员已被删除".into())), true).await;
+        self.update_msg_checked(app, group_id, msg_id, expected_msg_gen, Some("error"), None, Some(Some("The external member has been deleted".into())), true).await;
         return None;
       };
       let (tx_partial, mut rx_partial) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -7873,7 +7879,7 @@ impl AppManager {
         if arrived {
           side_chat_confirmed = true;
         } else {
-          side_chat_fail_reason = "未能切回已绑定的专属副聊天室，已阻止发送以免污染主聊天".into();
+          side_chat_fail_reason = "Could not switch back to the bound dedicated side chat; sending was blocked to avoid polluting the main chat".into();
         }
       }
     } else if is_muse_target {
@@ -7885,7 +7891,7 @@ impl AppManager {
         }
         probe = Self::eval_json(&wv, &probe_js).await.unwrap_or(Value::Null);
         if probe.get("loggedOut").and_then(|b| b.as_bool()) == Some(true) {
-          side_chat_fail_reason = "该账号登录态已失效，请前往工作台重新登录".into();
+          side_chat_fail_reason = "This account's login session has expired; please go to the dashboard and sign in again".into();
           break;
         }
         if probe.get("hasComposer").and_then(|b| b.as_bool()) == Some(true) {
@@ -7961,7 +7967,7 @@ impl AppManager {
             tokio::time::sleep(Duration::from_millis(700)).await;
           }
           if !side_chat_confirmed {
-            side_chat_fail_reason = "专属副聊天室创建未确认（可能因并发冷启动页面未加载完成），已阻止发送以免污染主聊天，请先预热或点击重试".into();
+            side_chat_fail_reason = "Creation of the dedicated side chat could not be confirmed (the page may not have finished loading during a concurrent cold start); sending was blocked to avoid polluting the main chat. Please warm it up first or click Retry".into();
           }
         }
       }
@@ -7972,11 +7978,11 @@ impl AppManager {
     }
     if is_muse_target && !side_chat_confirmed {
       let err_text = if side_chat_fail_reason.is_empty() {
-        "专属副聊天室隔离校验未通过，已阻止发送以免污染主聊天".to_string()
+        "The dedicated side chat isolation check failed; sending was blocked to avoid polluting the main chat".to_string()
       } else {
         side_chat_fail_reason
       };
-      let fail_status = if err_text.contains("登录态已失效") { "needs_auth" } else { "error" };
+      let fail_status = if err_text.contains("login session has expired") { "needs_auth" } else { "error" };
       self.update_msg_checked(app, group_id, msg_id, expected_msg_gen, Some(fail_status), None, Some(Some(err_text)), true).await;
       return None;
     }
@@ -8027,7 +8033,7 @@ impl AppManager {
     if send_obj.get("ok").and_then(|b| b.as_bool()) != Some(true) {
       let st = send_obj.get("status").and_then(|s| s.as_str()).unwrap_or("error");
       let final_st = if st == "needs_auth" || st == "logged_out" { "needs_auth" } else { "error" };
-      let err = send_obj.get("error").and_then(|s| s.as_str()).unwrap_or("发送失败").to_string();
+      let err = send_obj.get("error").and_then(|s| s.as_str()).unwrap_or("Failed to send").to_string();
       self.update_msg_checked(app, group_id, msg_id, expected_msg_gen, Some(final_st), None, Some(Some(err)), true).await;
       return None;
     }
@@ -8208,7 +8214,7 @@ impl AppManager {
               expected_msg_gen,
               Some("error"),
               Some(last_real),
-              Some(Some("成员页面已切离专属聊天室，请切回原聊天室后重试".into())),
+              Some(Some("The member page has navigated away from the dedicated side chat; please switch back to the original chat and try again".into())),
               true,
             )
             .await;
@@ -8243,7 +8249,7 @@ impl AppManager {
         );
         if stall_act == "reconcile_reload" {
           sending_stall_reconcile_done = true;
-          self.update_msg_checked(app, group_id, msg_id, expected_msg_gen, Some("streaming"), Some("疑似卡在传送中，正在重载确认…".into()), None, false).await;
+          self.update_msg_checked(app, group_id, msg_id, expected_msg_gen, Some("streaming"), Some("Possibly stuck sending; reloading to confirm…".into()), None, false).await;
           let target_url = bound_thread_url.clone().or_else(|| Some(wv_url.clone()));
           if let Some(u) = target_url.and_then(|s| Url::parse(&s).ok()) {
             if let Some(entry) = self.inner.lock().await.warm_pool.get_mut(&member.key.id) {
@@ -8276,7 +8282,7 @@ impl AppManager {
             expected_msg_gen,
             Some("error"),
             Some(last_real),
-            Some(Some("消息持续卡在「仍在传送中」（sending_stall_confirmed），请前往该账号页面检查网络后重试".into())),
+            Some(Some("The message remains stuck in 'still sending' (sending_stall_confirmed); please go to that account's page, check the network, and try again".into())),
             true,
           )
           .await;
@@ -8312,7 +8318,7 @@ impl AppManager {
             expected_msg_gen,
             Some("error"),
             Some(last_real),
-            Some(Some("消息未能自动触发发送，请前往该账号页面检查输入框或网络后重试".into())),
+            Some(Some("The message could not be sent automatically; please go to that account's page, check the input box or network, and try again".into())),
             true,
           )
           .await;
@@ -8345,7 +8351,7 @@ impl AppManager {
         return Some(final_txt);
       } else {
         let final_st = if state == "needs_auth" { "needs_auth" } else { "error" };
-        let err = p.get("error").and_then(|s| s.as_str()).unwrap_or("回复异常").to_string();
+        let err = p.get("error").and_then(|s| s.as_str()).unwrap_or("Abnormal reply").to_string();
         self.update_msg_checked(app, group_id, msg_id, expected_msg_gen, Some(final_st), Some(last_real), Some(Some(err)), true).await;
         return None;
       }
@@ -8357,7 +8363,7 @@ impl AppManager {
       self.update_msg_checked(app, group_id, msg_id, expected_msg_gen, Some("done"), Some(last_real.clone()), Some(None), true).await;
       return Some(last_real);
     }
-    self.update_msg_checked(app, group_id, msg_id, expected_msg_gen, Some("error"), Some(String::new()), Some(Some("等待回复超时".into())), true).await;
+    self.update_msg_checked(app, group_id, msg_id, expected_msg_gen, Some("error"), Some(String::new()), Some(Some("Timed out waiting for a reply".into())), true).await;
     None
   }
 
@@ -8637,7 +8643,7 @@ impl AppManager {
       }
 
       "relay.getChat" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let label = self.ensure_account_view(app, acc_id, false).await?;
         for _ in 0..24 {
           let ready = self.inner.lock().await.warm_pool.get(acc_id).map(|e| e.ready).unwrap_or(false);
@@ -8646,7 +8652,7 @@ impl AppManager {
           }
           tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        let wv = app.get_webview(&label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&label).ok_or("Account view unavailable")?;
         let _ = wv.eval(muse_scripts::WAKE_GROUP_WEBVIEW_JS);
         let mut obj = json!({});
         for attempt in 0..6 {
@@ -8686,9 +8692,9 @@ impl AppManager {
       }
 
       "relay.loadEarlierChat" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&label).ok_or("Account view unavailable")?;
         let _ = wv.eval(muse_scripts::WAKE_GROUP_WEBVIEW_JS);
         let _ = Self::eval_json(&wv, muse_scripts::RELAY_SCROLL_EARLIER_JS).await;
         tokio::time::sleep(Duration::from_millis(700)).await;
@@ -8718,7 +8724,7 @@ impl AppManager {
       }
 
       "relay.sendChat" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let text = params.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
         let raw_atts: Vec<GroupChatAttachment> = params
           .get("attachments")
@@ -8726,19 +8732,19 @@ impl AppManager {
           .unwrap_or_default();
         let attachments = Self::validate_group_attachments(raw_atts);
         if text.is_empty() && attachments.is_empty() {
-          return Err("消息内容不能为空".into());
+          return Err("Message content cannot be empty".into());
         }
         let label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&label).ok_or("Account view unavailable")?;
         let _ = wv.eval(muse_scripts::WAKE_GROUP_WEBVIEW_JS);
         let overrides = self.inner.lock().await.store.site_adapter_overrides.clone();
         let host = wv.url().ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_else(|| "muse.ai".into());
         let adapter = resolve_adapter_for_host(&overrides, &host);
         let job_id = format!("relay_{}", &uuid::Uuid::new_v4().to_string()[..8]);
-        let prompt_to_send = if text.is_empty() { "请查看这张图片。" } else { text };
+        let prompt_to_send = if text.is_empty() { "Please look at this image." } else { text };
         let send_js = muse_scripts::build_group_send_js(&adapter, &job_id, prompt_to_send, &attachments);
         let mut ok_sent = false;
-        let mut last_err = "发送失败，请确认账号已登录且页面加载完成".to_string();
+        let mut last_err = "Failed to send; please make sure the account is signed in and the page has finished loading".to_string();
         for attempt in 0..8 {
           if let Some(v) = Self::eval_json(&wv, &send_js).await {
             if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
@@ -8768,7 +8774,7 @@ impl AppManager {
       }
 
       "relay.newChat" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let label = self.ensure_account_view(app, acc_id, false).await?;
         if let Some(wv) = app.get_webview(&label) {
           let _ = wv.navigate(Url::parse("https://muse.ai/").unwrap());
@@ -8777,9 +8783,9 @@ impl AppManager {
       }
 
       "relay.listThreads" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&label).ok_or("Account view unavailable")?;
         let mut obj = Self::eval_json(&wv, muse_scripts::RELAY_LIST_THREADS_JS)
           .await
           .unwrap_or_else(|| json!({}));
@@ -8819,9 +8825,9 @@ impl AppManager {
       }
 
       "relay.listSpaces" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let wv_label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&wv_label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&wv_label).ok_or("Account view unavailable")?;
         let mut obj = Self::eval_json(&wv, muse_scripts::RELAY_LIST_THREADS_JS)
           .await
           .unwrap_or_else(|| json!({}));
@@ -8857,7 +8863,7 @@ impl AppManager {
         let url_str = wv.url().ok().map(|u| u.to_string()).unwrap_or_else(|| "https://muse.ai/".into());
         Ok(json!({
           "accountId": acc_id,
-          "title": obj.get("title").and_then(|v| v.as_str()).unwrap_or("空间"),
+          "title": obj.get("title").and_then(|v| v.as_str()).unwrap_or("Space"),
           "url": obj.get("url").and_then(|v| v.as_str()).unwrap_or(&url_str),
           "spaces": obj.get("spaces").cloned().unwrap_or_else(|| json!([])),
           "items": view_obj.get("items").cloned().unwrap_or_else(|| json!([])),
@@ -8870,11 +8876,11 @@ impl AppManager {
       }
 
       "relay.openSpace" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let href = params.get("href").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
         let label_txt = params.get("label").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
         let wv_label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&wv_label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&wv_label).ok_or("Account view unavailable")?;
         if href.is_some() || label_txt.is_some() {
           let click_js = muse_scripts::build_relay_click_item_js(href, label_txt);
           let mut ok_click = Self::eval_json(&wv, &click_js)
@@ -8932,7 +8938,7 @@ impl AppManager {
         let url_str = wv.url().ok().map(|u| u.to_string()).unwrap_or_else(|| "https://muse.ai/".into());
         let title_str = label_txt
           .or_else(|| view_obj.get("title").and_then(|v| v.as_str()))
-          .unwrap_or("空间");
+          .unwrap_or("Space");
         let summary_str = html_obj
           .get("summaryText")
           .and_then(|v| v.as_str())
@@ -8969,10 +8975,10 @@ impl AppManager {
       }
 
       "relay.interactSpace" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let action = params.get("action").and_then(|v| v.as_str()).unwrap_or("refresh").to_lowercase();
         let wv_label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&wv_label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&wv_label).ok_or("Account view unavailable")?;
         let crop = params.get("cropRect");
         let cx = crop.and_then(|c| c.get("x")).and_then(|v| v.as_f64()).unwrap_or(0.0);
         let cy = crop.and_then(|c| c.get("y")).and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -9013,7 +9019,7 @@ impl AppManager {
           .and_then(|v| v.as_str())
           .filter(|s| !s.trim().is_empty())
           .or_else(|| view_obj.get("title").and_then(|v| v.as_str()))
-          .unwrap_or("空间");
+          .unwrap_or("Space");
         let summary_str = html_obj
           .get("summaryText")
           .and_then(|v| v.as_str())
@@ -9050,11 +9056,11 @@ impl AppManager {
       }
 
       "relay.selectThread" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let href = params.get("href").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
         let label_txt = params.get("label").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
         let wv_label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&wv_label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&wv_label).ok_or("Account view unavailable")?;
         let prev_url = wv.url().ok().map(|u| u.to_string()).unwrap_or_default();
         let click_js = muse_scripts::build_relay_click_item_js(href, label_txt);
         let mut ok_click = Self::eval_json(&wv, &click_js)
@@ -9110,7 +9116,7 @@ impl AppManager {
       }
 
       "relay.navigateSection" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let section = params.get("section").and_then(|v| v.as_str()).unwrap_or("spaces").to_lowercase();
         let custom_url = params.get("url").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
         let click_label = params.get("clickLabel").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
@@ -9128,7 +9134,7 @@ impl AppManager {
         }
 
         let wv_label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&wv_label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&wv_label).ok_or("Account view unavailable")?;
         let cur_url = wv.url().ok().map(|u| u.to_string()).unwrap_or_default();
         match section.as_str() {
           "reload" => {
@@ -9202,13 +9208,13 @@ impl AppManager {
       }
 
       "relay.clickOption" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let label = params.get("label").and_then(|v| v.as_str()).unwrap_or("").trim();
         if label.is_empty() {
-          return Err("缺少选项内容".into());
+          return Err("Missing option content".into());
         }
         let wv_label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&wv_label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&wv_label).ok_or("Account view unavailable")?;
         let _ = wv.eval(muse_scripts::WAKE_GROUP_WEBVIEW_JS);
         let js = muse_scripts::build_relay_click_option_js(label);
         let obj = Self::eval_json(&wv, &js)
@@ -9227,18 +9233,18 @@ impl AppManager {
           self.emit_snapshot(app).await;
           return Ok(json!({ "clicked": false, "sent": true, "accountId": acc_id }));
         }
-        Err("选项点击失败".into())
+        Err("Failed to click the option".into())
       }
 
       "relay.approvePending" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let decision = params
           .get("decision")
           .and_then(|v| v.as_str())
           .map(|s| if s.eq_ignore_ascii_case("deny") { "deny" } else { "allow" })
           .unwrap_or("allow");
         let label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&label).ok_or("Account view unavailable")?;
         let _ = wv.eval(muse_scripts::WAKE_GROUP_WEBVIEW_JS);
         let js = muse_scripts::build_relay_approve_pending_js(decision);
         let obj = Self::eval_json(&wv, &js)
@@ -9255,7 +9261,7 @@ impl AppManager {
       }
 
       "relay.stopGeneration" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("Missing accountId")?;
         let label = self
           .inner
           .lock()
@@ -9301,7 +9307,7 @@ impl AppManager {
           });
           cands.into_iter().next().or_else(|| st.store.accounts.first().cloned())
         }
-        .ok_or("暂无可用账号")?;
+        .ok_or("No account is currently available")?;
 
         if handoff {
           if let Some(src_id) = current_id {
@@ -9314,14 +9320,14 @@ impl AppManager {
                     let tail: Vec<String> = arr[start..]
                       .iter()
                       .map(|m| {
-                        let role = if m.get("role").and_then(|v| v.as_str()) == Some("user") { "用户" } else { "Muse" };
+                        let role = if m.get("role").and_then(|v| v.as_str()) == Some("user") { "User" } else { "Muse" };
                         let txt: String = m.get("content").and_then(|v| v.as_str()).unwrap_or("").chars().take(600).collect();
                         format!("[{role}] {txt}")
                       })
                       .collect();
                     if !tail.is_empty() {
                       let prompt = format!(
-                        "以下是我在上一个账号刚聊到一半的对话背景，请直接衔接继续：\n\n{}\n\n请先确认已理解上下文，准备继续下一步。",
+                        "Below is the background of a conversation I was in the middle of on the previous account; please pick up directly from there:\n\n{}\n\nPlease first confirm that you understand the context and are ready for the next step.",
                         tail.join("\n")
                       );
                       if let Ok(dest_lbl) = self.ensure_account_view(app, &best.id, false).await {
@@ -9343,9 +9349,9 @@ impl AppManager {
       }
 
       "relay.getGroup" => {
-        let gid = params.get("groupId").and_then(|v| v.as_str()).ok_or("缺少 groupId")?;
+        let gid = params.get("groupId").and_then(|v| v.as_str()).ok_or("Missing groupId")?;
         let st = self.inner.lock().await;
-        let g = st.store.group_chats.iter().find(|x| x.id == gid).ok_or("群聊不存在")?;
+        let g = st.store.group_chats.iter().find(|x| x.id == gid).ok_or("Group chat not found")?;
         let members: Vec<Value> = g
           .members
           .iter()
@@ -9385,10 +9391,10 @@ impl AppManager {
       }
 
       "relay.sendGroup" => {
-        let gid = params.get("groupId").and_then(|v| v.as_str()).ok_or("缺少 groupId")?;
+        let gid = params.get("groupId").and_then(|v| v.as_str()).ok_or("Missing groupId")?;
         let text = params.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
         if text.is_empty() {
-          return Err("消息内容不能为空".into());
+          return Err("Message content cannot be empty".into());
         }
         let payload = json!({ "groupId": gid, "content": text });
         let _ = Box::pin(self.dispatch(app, "sendGroupMessage", vec![payload])).await?;
@@ -9403,7 +9409,7 @@ impl AppManager {
         Ok(json!({ "ok": true }))
       }
 
-      _ => Err(format!("未知 Relay 指令：{method}")),
+      _ => Err(format!("Unknown Relay command: {method}")),
     }
   }
 
@@ -9559,7 +9565,7 @@ impl AppManager {
         Some(oid) => {
           let found: Vec<_> = st.store.accounts.iter().filter(|a| a.id == oid).cloned().collect();
           if found.is_empty() {
-            return Err("未找到指定账号".into());
+            return Err("The specified account was not found".into());
           }
           found
         }
@@ -9575,7 +9581,7 @@ impl AppManager {
       )
     };
     if accounts.is_empty() {
-      return Err("当前还没有可备份的 Muse 账号".into());
+      return Err("There is no Muse account available to back up yet".into());
     }
     let ts = now_ms();
     let mut last_target = String::new();
@@ -9598,7 +9604,7 @@ impl AppManager {
       last_target = relay_vault::write_account_documents(&docs, &cfg, &webdav).await?;
     }
     let msg = format!(
-      "已将 {} 个账号的记忆与任务档案备份至共享库（{}）",
+      "Backed up the memory and task profiles of {} account(s) to the shared vault ({})",
       accounts.len(),
       last_target
     );
@@ -9648,7 +9654,7 @@ impl AppManager {
         .iter()
         .find(|a| a.id == source_account_id)
         .cloned()
-        .ok_or_else(|| "未找到源账号".to_string())?;
+        .ok_or_else(|| "Source account not found".to_string())?;
       let cfg = st.store.settings.relay_vault.clone();
       let valid_chain: Vec<String> = cfg
         .relay_chain_account_ids
@@ -9719,7 +9725,7 @@ impl AppManager {
 
     let Some(target) = next_acc else {
       let msg = format!(
-        "已将「{}」的任务接力包写入 emergency-handoff/pending/{file_name}，暂未找到可用健康接棒账号，待后续扫描自动认领",
+        "Wrote the task handoff package for '{}' to emergency-handoff/pending/{file_name}; no healthy account is available to take over yet, so a later scan will claim it automatically",
         source.alias
       );
       let mut st = self.inner.lock().await;
@@ -9743,13 +9749,13 @@ impl AppManager {
       self.mark_emergency_dispatched(&file_name).await;
       let archive_warn = match relay_vault::archive_emergency_task(&file_name, &md, &cfg, &webdav).await {
         Ok(()) => String::new(),
-        Err(e) => format!("（归档至 done/ 稍后重试：{e}）"),
+        Err(e) => format!(" (archiving to done/ will be retried later: {e})"),
       };
       let msg = format!(
-        "已将「{}」任务自动接力给「{}」{}",
+        "Automatically handed off the task from '{}' to '{}'{}",
         source.alias,
         target.alias,
-        if archive_warn.is_empty() { "并归档至 done/" } else { &archive_warn }
+        if archive_warn.is_empty() { " and archived it to done/" } else { &archive_warn }
       );
       let mut st = self.inner.lock().await;
       st.relay_vault_status.last_relay_at_ms = Some(ts);
@@ -9758,7 +9764,7 @@ impl AppManager {
       Ok((true, Some(target.alias), Some(file_name), msg))
     } else {
       let msg = format!(
-        "已写入紧急接力包 {file_name} 并切到「{}」，页面尚未就绪，下次扫描将继续认领",
+        "Wrote the emergency handoff package {file_name} and switched to '{}'; the page is not ready yet, so the next scan will continue claiming it",
         target.alias
       );
       let mut st = self.inner.lock().await;
@@ -9910,13 +9916,13 @@ impl AppManager {
 
     let msg = if dispatched_count > 0 {
       format!(
-        "扫描紧急文件夹完成：已自动认领并接力 {dispatched_count} 个任务，剩余 {} 个待处理",
+        "Emergency folder scan complete: automatically claimed and handed off {dispatched_count} task(s), {} remaining to process",
         remaining.len()
       )
     } else if remaining.is_empty() {
-      "扫描紧急文件夹完成：当前无待接力任务".into()
+      "Emergency folder scan complete: no tasks are waiting for handoff".into()
     } else {
-      format!("发现 {} 个待接力任务", remaining.len())
+      format!("Found {} task(s) waiting for handoff", remaining.len())
     };
     let rem_len = remaining.len();
     {
@@ -9980,7 +9986,7 @@ impl AppManager {
         return;
       }
       let rem = relay_vault::remaining_quota_percent(&acc).unwrap_or(0);
-      let reason = format!("自动限额监测：剩余额度 {rem}% ≤ 阈值 {threshold}%");
+      let reason = format!("Automatic quota monitoring: remaining quota {rem}% ≤ threshold {threshold}%");
       if this
         .run_emergency_handoff(&app, &acc.id, None, &reason)
         .await
@@ -10123,7 +10129,7 @@ impl AppManager {
         let js = muse_scripts::build_inject_composer_js(&prompt, auto_submit);
         let mut res = Self::eval_json(&wv, &js)
           .await
-          .unwrap_or_else(|| json!({ "ok": false, "error": "注入失败" }));
+          .unwrap_or_else(|| json!({ "ok": false, "error": "Injection failed" }));
         if res.get("ok").and_then(|v| v.as_bool()) == Some(true) && auto_submit {
           self.usage_tracker.record_muse_turn(&target_id, &alias, &prompt, "");
         }
@@ -10304,10 +10310,10 @@ impl AppManager {
         };
 
         if !bridge_enabled {
-          return json!({ "ok": false, "error": "请先在「Muse Code → 外部连接与自动化」中开启「本机电脑桥接」并配置白名单目录" });
+          return json!({ "ok": false, "error": "Please first enable 'Local computer bridge' under 'Muse Code → External connections and automation' and configure the allowlisted directories" });
         }
         if allowed_dirs.is_empty() {
-          return json!({ "ok": false, "error": "请先在「本机电脑桥接」中添加至少一个允许访问的白名单目录，以保护本机文件安全" });
+          return json!({ "ok": false, "error": "Please first add at least one allowlisted directory that may be accessed under 'Local computer bridge', to keep local files safe" });
         }
         let resolved = match crate::local_bridge::resolve_whitelisted_path(&raw_path, &allowed_dirs, false) {
           Ok(p) => p,
@@ -10319,33 +10325,33 @@ impl AppManager {
           use base64::Engine;
           use std::io::Read;
           let meta = std::fs::metadata(&resolved_clone)
-            .map_err(|e| format!("读取文件信息失败: {e}"))?;
+            .map_err(|e| format!("Failed to read file information: {e}"))?;
           if !meta.is_file() {
-            return Err("目标路径不是普通文件".into());
+            return Err("The target path is not a regular file".into());
           }
           if meta.len() == 0 {
-            return Err("目标文件为空".into());
+            return Err("The target file is empty".into());
           }
           if meta.len() > MAX_UPLOAD_BYTES as u64 {
-            return Err("文件体积超过 20 MB 上限".into());
+            return Err("File exceeds the 20 MB size limit".into());
           }
           let file = std::fs::File::open(&resolved_clone)
-            .map_err(|e| format!("打开文件失败: {e}"))?;
+            .map_err(|e| format!("Failed to open the file: {e}"))?;
           let mut buf = Vec::with_capacity((meta.len() as usize).min(MAX_UPLOAD_BYTES));
           file
             .take((MAX_UPLOAD_BYTES + 1) as u64)
             .read_to_end(&mut buf)
-            .map_err(|e| format!("读取文件失败: {e}"))?;
+            .map_err(|e| format!("Failed to read the file: {e}"))?;
           if buf.is_empty() {
-            return Err("目标文件为空".into());
+            return Err("The target file is empty".into());
           }
           if buf.len() > MAX_UPLOAD_BYTES {
-            return Err("文件体积超过 20 MB 上限".into());
+            return Err("File exceeds the 20 MB size limit".into());
           }
           Ok(base64::engine::general_purpose::STANDARD.encode(&buf))
         })
         .await
-        .unwrap_or_else(|_| Err("后台读取文件任务失败".into()));
+        .unwrap_or_else(|_| Err("The background file-reading task failed".into()));
         let b64 = match read_res {
           Ok(s) => s,
           Err(e) => return json!({ "ok": false, "error": e }),
@@ -10390,7 +10396,7 @@ impl AppManager {
         let js = muse_scripts::build_upload_local_file_js(&file_name, mime, &b64, &prompt, auto_submit);
         let mut res = Self::eval_json(&wv, &js)
           .await
-          .unwrap_or_else(|| json!({ "ok": false, "error": "上传注入失败" }));
+          .unwrap_or_else(|| json!({ "ok": false, "error": "Upload injection failed" }));
         if let Some(obj) = res.as_object_mut() {
           obj.insert("accountId".into(), json!(target_id));
           obj.insert("accountAlias".into(), json!(alias));
@@ -11066,7 +11072,7 @@ mod tests {
 
   #[test]
   fn account_browser_args_includes_proxy_server_when_configured() {
-    let base = "--disable-popup-blocking --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+    let base = "--disable-popup-blocking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
     assert_eq!(AppManager::build_account_browser_args(None), base);
 
     let webrtc_flag = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";

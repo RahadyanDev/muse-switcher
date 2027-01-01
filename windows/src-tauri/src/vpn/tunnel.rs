@@ -228,15 +228,15 @@ impl TunnelCore {
     );
     let tmp_dir = self.user_data_dir.join("vpn").join("tmp");
     if !tmp_dir.exists() {
-      fs::create_dir_all(&tmp_dir).map_err(|e| format!("创建 VPN 临时目录失败：{e}"))?;
+      fs::create_dir_all(&tmp_dir).map_err(|e| format!("Failed to create the VPN temporary directory: {e}"))?;
       harden_dir_acl(&tmp_dir);
     }
     let id = uuid::Uuid::new_v4().to_string();
     let config_path = tmp_dir.join(format!("{id}.json"));
     let log_path = tmp_dir.join(format!("{id}.log"));
     fs::write(&config_path, serde_json::to_string(&config).unwrap())
-      .map_err(|e| format!("写入 VPN 配置失败：{e}"))?;
-    let log_file = fs::File::create(&log_path).map_err(|e| format!("创建 VPN 日志失败：{e}"))?;
+      .map_err(|e| format!("Failed to write the VPN configuration: {e}"))?;
+    let log_file = fs::File::create(&log_path).map_err(|e| format!("Failed to create the VPN log: {e}"))?;
     let mut cmd = Command::new(exe);
     cmd
       .args(["run", "-c"])
@@ -254,7 +254,7 @@ impl TunnelCore {
       Err(e) => {
         let _ = fs::remove_file(&config_path);
         let _ = fs::remove_file(&log_path);
-        return Err(format!("启动 VPN 引擎失败：{e}"));
+        return Err(format!("Failed to start the VPN engine: {e}"));
       }
     };
     assign_to_job(&child);
@@ -294,7 +294,7 @@ impl TunnelCore {
     };
     if candidates.is_empty() {
       return Err(format!(
-        "VPN Gate 目前没有可用的 {} 服务器，请换一个国家或稍后再试（已阻止直连）",
+        "VPN Gate currently has no available {} servers. Please choose another country or try again later (direct connection blocked)",
         country.to_ascii_uppercase()
       ));
     }
@@ -306,7 +306,7 @@ impl TunnelCore {
       }
     }
     if spawned.is_empty() {
-      return Err("VPN 服务器配置均被安全校验拒绝（已阻止直连）".into());
+      return Err("All VPN server configurations were rejected by security validation (direct connection blocked)".into());
     }
 
     let deadline = Instant::now() + RACE_BUDGET;
@@ -358,7 +358,7 @@ impl TunnelCore {
           candidate.tunnel.stop();
         }
         Err(format!(
-          "VPN 连接失败：{} 的服务器在 {} 秒内均未响应，请重试或换一个国家（已阻止直连）",
+          "VPN connection failed: none of the {} servers responded within {} seconds. Please try again or choose another country (direct connection blocked)",
           country.to_ascii_uppercase(),
           RACE_BUDGET.as_secs()
         ))
@@ -376,7 +376,7 @@ impl TunnelCore {
   ) -> Result<TunnelInfo, String> {
     let country = network
       .supported_vpngate_country()
-      .ok_or_else(|| "VPN 配置不受支持（已阻止直连）".to_string())?
+      .ok_or_else(|| "Unsupported VPN configuration (direct connection blocked)".to_string())?
       .to_string();
     let last_good = network
       .vpn
@@ -400,7 +400,7 @@ impl TunnelCore {
     {
       let mut starting = self.starting.lock().unwrap();
       if !starting.insert(account_id.to_string()) {
-        return Err("该账号的 VPN 正在连接中，请稍候".into());
+        return Err("This account's VPN is already connecting; please wait".into());
       }
     }
     let result = self.start_account_inner(exe, account_id, &country, last_good.as_deref()).await;
@@ -419,7 +419,7 @@ impl TunnelCore {
       .semaphore
       .clone()
       .try_acquire_owned()
-      .map_err(|_| format!("同时运行的 VPN 隧道已达上限（{MAX_CONCURRENT_TUNNELS}），请先关闭其他 VPN 账号"))?;
+      .map_err(|_| format!("The limit of {MAX_CONCURRENT_TUNNELS} simultaneous VPN tunnels has been reached; please disconnect another VPN account first"))?;
     let (tunnel, latency_ms) = self.race(exe, account_id, country, last_good).await?;
     let (exit_ip, exit_country) = tunnel.exit_info();
     let info = TunnelInfo {
@@ -444,13 +444,13 @@ impl TunnelCore {
   ) -> Result<VpnTestResult, String> {
     let country = super::network::sanitize_country_code(country);
     if country.is_empty() {
-      return Err("请选择 VPN 国家".into());
+      return Err("Please choose a VPN country".into());
     }
     let _permit = self
       .semaphore
       .clone()
       .try_acquire_owned()
-      .map_err(|_| format!("同时运行的 VPN 隧道已达上限（{MAX_CONCURRENT_TUNNELS}）"))?;
+      .map_err(|_| format!("The limit of {MAX_CONCURRENT_TUNNELS} simultaneous VPN tunnels has been reached"))?;
     let test_id = format!("test-{}", uuid::Uuid::new_v4());
     match self.race(exe, &test_id, &country, None).await {
       Ok((tunnel, latency_ms)) => {
@@ -462,7 +462,7 @@ impl TunnelCore {
           exit_country,
           server_ip: Some(tunnel.server_ip.clone()),
           latency_ms,
-          message: "VPN 连接正常".into(),
+          message: "VPN connection is working".into(),
         };
         tunnel.stop();
         Ok(result)
@@ -504,7 +504,7 @@ pub fn parse_probe_trace(body: &str) -> Result<(String, Option<String>), String>
   }
   match ip {
     Some(addr) => Ok((addr.to_string(), country)),
-    None => Err("探针响应无效".into()),
+    None => Err("Invalid probe response".into()),
   }
 }
 
@@ -512,22 +512,22 @@ async fn probe_through_proxy(proxy_url: &str, timeout: Duration) -> Result<Probe
   // socks5h: DNS resolution happens inside the tunnel, never locally.
   let reqwest_proxy = proxy_url.replacen("socks5://", "socks5h://", 1);
   let client = reqwest::Client::builder()
-    .proxy(reqwest::Proxy::all(&reqwest_proxy).map_err(|_| "探针代理无效".to_string())?)
+    .proxy(reqwest::Proxy::all(&reqwest_proxy).map_err(|_| "Invalid probe proxy".to_string())?)
     .timeout(timeout)
     .build()
-    .map_err(|_| "探针客户端创建失败".to_string())?;
+    .map_err(|_| "Failed to create the probe client".to_string())?;
   let start = Instant::now();
   let resp = client
     .get(PROBE_URL)
     .send()
     .await
-    .map_err(|_| "探针请求失败".to_string())?;
+    .map_err(|_| "Probe request failed".to_string())?;
   if !resp.status().is_success() {
-    return Err("探针端点返回错误".into());
+    return Err("Probe endpoint returned an error".into());
   }
-  let body = resp.text().await.map_err(|_| "探针响应读取失败".to_string())?;
+  let body = resp.text().await.map_err(|_| "Failed to read the probe response".to_string())?;
   if body.len() > 8192 {
-    return Err("探针响应过大".into());
+    return Err("Probe response is too large".into());
   }
   let (exit_ip, exit_country) = parse_probe_trace(&body)?;
   Ok(ProbeOk {
@@ -539,11 +539,11 @@ async fn probe_through_proxy(proxy_url: &str, timeout: Duration) -> Result<Probe
 
 fn free_loopback_port() -> Result<u16, String> {
   let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-    .map_err(|e| format!("分配 VPN 本地端口失败：{e}"))?;
+    .map_err(|e| format!("Failed to allocate a local VPN port: {e}"))?;
   listener
     .local_addr()
     .map(|a| a.port())
-    .map_err(|e| format!("分配 VPN 本地端口失败：{e}"))
+    .map_err(|e| format!("Failed to allocate a local VPN port: {e}"))
 }
 
 fn random_hex(bytes: usize) -> String {

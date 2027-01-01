@@ -32,7 +32,7 @@ test("translateZhToTw converts UI text with Taiwan IT terminology and leaves oth
   assert.equal(translateZhForLang("检查更新", "zh-TW"), "檢查更新");
 });
 
-test("zh-TW is selectable, follows Traditional Chinese system locales and has a complete dictionary", async () => {
+test("zh-TW is selectable (fork auto default is en-US) and has a complete dictionary", async () => {
   const { loadLanguagePref, resolveLang, saveLanguagePref, t, isNonZhLang } = await import("../renderer/i18n");
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -42,12 +42,12 @@ test("zh-TW is selectable, follows Traditional Chinese system locales and has a 
       getItem: () => saved,
       setItem: (_key: string, value: string) => { saved = value; },
     } });
-    for (const [locale, expected] of [
-      ["zh-TW", "zh-TW"], ["zh-HK", "zh-TW"], ["zh-MO", "zh-TW"], ["zh-Hant", "zh-TW"], ["zh-Hant-TW", "zh-TW"],
-      ["zh-CN", "zh-CN"], ["zh", "zh-CN"], ["zh-Hans", "zh-CN"], ["zh-SG", "zh-CN"], ["en-US", "en-US"],
-    ]) {
+    // Fork default: auto/no preference resolves to en-US regardless of
+    // system locale; explicit stored preference below still honored.
+    for (const locale of ["zh-TW", "zh-HK", "zh-CN", "en-US"]) {
       Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: locale } });
-      assert.equal(resolveLang("auto"), expected, locale);
+      assert.equal(resolveLang("auto"), "en-US", locale);
+      assert.equal(loadLanguagePref(), "en-US", locale);
     }
     saveLanguagePref("zh-TW");
     assert.equal(loadLanguagePref(), "zh-TW");

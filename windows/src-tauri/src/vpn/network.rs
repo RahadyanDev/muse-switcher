@@ -203,10 +203,10 @@ impl AccountNetwork {
       ));
     }
     let parsed: AccountNetwork =
-      serde_json::from_value(value.clone()).map_err(|_| "账号网络配置无效".to_string())?;
+      serde_json::from_value(value.clone()).map_err(|_| "Invalid account network configuration".to_string())?;
     let normalized = parsed.normalized(proxy_url);
     if normalized.is_vpn() && normalized.supported_vpngate_country().is_none() {
-      return Err("VPN 配置不受支持：请选择 VPN Gate 国家".into());
+      return Err("Unsupported VPN configuration: please choose a VPN Gate country".into());
     }
     Ok(Some(normalized))
   }

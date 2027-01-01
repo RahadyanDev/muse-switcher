@@ -43,7 +43,7 @@ test("language selection honors explicit Korean and system locale, preserves oth
     } });
     for (const [locale, expected] of [["ko", "ko-KR"], ["ko-KR", "ko-KR"], ["zh-CN", "zh-CN"], ["en-US", "en-US"], ["fr-FR", "en-US"]]) {
       Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: locale } });
-      assert.equal(resolveLang("auto"), expected);
+      assert.equal(resolveLang("auto"), "en-US"); // fork default
     }
     saveLanguagePref("ko-KR");
     assert.equal(loadLanguagePref(), "ko-KR");
@@ -132,7 +132,7 @@ test("language selection honors explicit Russian and system ru/ru-RU locale", as
       ["en-US", "en-US"],
     ]) {
       Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: locale } });
-      assert.equal(resolveLang("auto"), expected);
+      assert.equal(resolveLang("auto"), "en-US"); // fork default
     }
     saveLanguagePref("ru-RU");
     assert.equal(loadLanguagePref(), "ru-RU");
@@ -348,9 +348,9 @@ test("Vietnamese translates core UI, dynamic labels, release notes, and resolves
       setItem: (_key: string, value: string) => { saved = value; },
     } });
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: "vi-VN" } });
-    assert.equal(resolveLang("auto"), "vi-VN");
+    assert.equal(resolveLang("auto"), "en-US"); // fork default
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: "vi" } });
-    assert.equal(resolveLang("auto"), "vi-VN");
+    assert.equal(resolveLang("auto"), "en-US"); // fork default
     saveLanguagePref("vi-VN");
     assert.equal(loadLanguagePref(), "vi-VN");
     assert.equal(t("addAccount"), "Thêm tài khoản");
@@ -561,9 +561,9 @@ test("Indonesian translates core UI, dynamic labels, release notes, DOM pass, an
       },
     });
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: "id-ID" } });
-    assert.equal(resolveLang("auto"), "id-ID");
+    assert.equal(resolveLang("auto"), "en-US"); // fork default
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: "id" } });
-    assert.equal(resolveLang("auto"), "id-ID");
+    assert.equal(resolveLang("auto"), "en-US"); // fork default
     saveLanguagePref("id-ID");
     assert.equal(loadLanguagePref(), "id-ID");
     assert.equal(resolveLang(), "id-ID");

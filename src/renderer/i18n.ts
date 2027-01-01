@@ -11,7 +11,7 @@ export function loadLanguagePref(): LanguageMode {
   } catch {
     // ignore
   }
-  return "auto";
+  return "en-US"; // fork default: English UI
 }
 
 export function saveLanguagePref(mode: LanguageMode): void {
@@ -25,15 +25,7 @@ export function saveLanguagePref(mode: LanguageMode): void {
 export function resolveLang(pref?: LanguageMode): ResolvedLang {
   const mode = pref ?? loadLanguagePref();
   if (mode === "zh-CN" || mode === "zh-TW" || mode === "en-US" || mode === "ko-KR" || mode === "ru-RU" || mode === "vi-VN" || mode === "id-ID") return mode;
-  const nav = (typeof navigator !== "undefined" ? navigator.language : "zh-CN") || "zh-CN";
-  const lower = nav.toLowerCase();
-  // Traditional Chinese regions and scripts: zh-TW, zh-HK, zh-MO, zh-Hant(-*)
-  if (/^zh-(?:tw|hk|mo|hant)\b/.test(lower)) return "zh-TW";
-  if (lower.startsWith("zh")) return "zh-CN";
-  if (lower.startsWith("ko")) return "ko-KR";
-  if (lower.startsWith("ru")) return "ru-RU";
-  if (lower.startsWith("vi")) return "vi-VN";
-  if (lower.startsWith("id")) return "id-ID";
+  // Fork default: English unless the user explicitly stored a language.
   return "en-US";
 }
 

@@ -92,7 +92,7 @@ pub struct ParsedOvpn {
 }
 
 fn err(msg: &str) -> String {
-  format!("VPN 配置被拒绝：{msg}")
+  format!("VPN configuration rejected: {msg}")
 }
 
 fn tokenize(line: &str) -> Vec<String> {
@@ -123,7 +123,7 @@ fn tokenize(line: &str) -> Vec<String> {
 fn validate_host(host: &str) -> Result<String, String> {
   let host = host.trim().trim_matches(|c| c == '[' || c == ']');
   if host.is_empty() || host.len() > 253 {
-    return Err(err("remote 主机无效"));
+    return Err(err("Invalid remote host"));
   }
   if let Ok(ip) = host.parse::<IpAddr>() {
     let blocked = match ip {
@@ -142,13 +142,13 @@ fn validate_host(host: &str) -> Result<String, String> {
       }
     };
     if blocked {
-      return Err(err("remote 指向私有/本地地址"));
+      return Err(err("remote points to a private/local address"));
     }
     return Ok(ip.to_string());
   }
   let lower = host.to_ascii_lowercase();
   if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") {
-    return Err(err("remote 指向本地地址"));
+    return Err(err("remote points to a local address"));
   }
   let valid = lower.split('.').all(|label| {
     !label.is_empty()
@@ -158,7 +158,7 @@ fn validate_host(host: &str) -> Result<String, String> {
       && !label.ends_with('-')
   }) && lower.contains('.');
   if !valid {
-    return Err(err("remote 主机名无效"));
+    return Err(err("Invalid remote hostname"));
   }
   Ok(lower)
 }
@@ -166,7 +166,7 @@ fn validate_host(host: &str) -> Result<String, String> {
 fn parse_port(raw: &str) -> Result<u16, String> {
   match raw.parse::<u32>() {
     Ok(n) if (1..=65535).contains(&n) => Ok(n as u16),
-    _ => Err(err("remote 端口无效")),
+    _ => Err(err("Invalid remote port")),
   }
 }
 
@@ -174,7 +174,7 @@ fn parse_proto(raw: &str) -> Result<String, String> {
   match raw.to_ascii_lowercase().as_str() {
     "udp" | "udp4" | "udp6" => Ok("udp".into()),
     "tcp" | "tcp-client" | "tcp4-client" | "tcp6-client" | "tcp4" | "tcp6" => Ok("tcp".into()),
-    _ => Err(err("remote 协议不受支持")),
+    _ => Err(err("Unsupported remote protocol")),
   }
 }
 
@@ -183,7 +183,7 @@ fn validate_cipher(raw: &str) -> Result<String, String> {
   if ALLOWED_CIPHERS.contains(&cipher.as_str()) {
     Ok(cipher)
   } else {
-    Err(err("cipher 不受支持或过弱"))
+    Err(err("Unsupported or too-weak cipher"))
   }
 }
 
@@ -198,14 +198,14 @@ fn validate_pem(lines: &[String], kind: &str, required: bool) -> Result<Option<V
     let line = line.trim();
     if line == format!("-----BEGIN {kind}-----") {
       if inside {
-        return Err(err("PEM 块嵌套"));
+        return Err(err("Nested PEM block"));
       }
       inside = true;
       blocks += 1;
       out.push(line.to_string());
     } else if line == format!("-----END {kind}-----") {
       if !inside {
-        return Err(err("PEM 块不完整"));
+        return Err(err("Incomplete PEM block"));
       }
       inside = false;
       out.push(line.to_string());
@@ -214,7 +214,7 @@ fn validate_pem(lines: &[String], kind: &str, required: bool) -> Result<Option<V
         continue;
       }
       if !line.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')) {
-        return Err(err("PEM 内容无效"));
+        return Err(err("Invalid PEM content"));
       }
       body_b64.push_str(line);
       out.push(line.to_string());
@@ -222,19 +222,19 @@ fn validate_pem(lines: &[String], kind: &str, required: bool) -> Result<Option<V
     // Text outside PEM blocks (e.g. "Certificate:" dumps) is dropped.
   }
   if inside {
-    return Err(err("PEM 块未结束"));
+    return Err(err("Unterminated PEM block"));
   }
   if blocks == 0 || body_b64.is_empty() {
     if required {
-      return Err(err("缺少有效的 CA 证书"));
+      return Err(err("Missing a valid CA certificate"));
     }
     return Ok(None);
   }
   let decoded = base64::engine::general_purpose::STANDARD
     .decode(&body_b64)
-    .map_err(|_| err("PEM base64 无效"))?;
+    .map_err(|_| err("Invalid PEM base64"))?;
   if decoded.len() < 64 || decoded.len() > MAX_PEM_BYTES {
-    return Err(err("PEM 证书大小异常"));
+    return Err(err("Abnormal PEM certificate size"));
   }
   Ok(Some(out))
 }
@@ -253,21 +253,21 @@ fn validate_static_key(lines: &[String]) -> Result<Vec<String>, String> {
       out.push(line.to_string());
     } else if inside && !line.is_empty() && !line.starts_with('#') {
       if !line.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(err("tls 静态密钥无效"));
+        return Err(err("Invalid tls static key"));
       }
       hex_len += line.len();
       out.push(line.to_string());
     }
   }
   if inside || hex_len < 64 || hex_len > 8192 {
-    return Err(err("tls 静态密钥大小异常"));
+    return Err(err("Abnormal tls static key size"));
   }
   Ok(out)
 }
 
 pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
   if text.len() > MAX_CONFIG_BYTES {
-    return Err(err("配置过大"));
+    return Err(err("Configuration is too large"));
   }
   let mut remotes_raw: Vec<Vec<String>> = Vec::new();
   let mut inline: std::collections::HashMap<String, Vec<String>> = Default::default();
@@ -277,19 +277,19 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
 
   for (idx, raw_line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
     if idx >= MAX_LINES {
-      return Err(err("配置行数过多"));
+      return Err(err("Configuration has too many lines"));
     }
     let line = raw_line.trim();
     if let Some(name) = &block {
       if line.eq_ignore_ascii_case(&format!("</{name}>")) {
         if inline.insert(name.clone(), std::mem::take(&mut buf)).is_some() {
-          return Err(err("重复的内联块"));
+          return Err(err("Duplicate inline block"));
         }
         block = None;
       } else {
         buf.push(line.to_string());
         if buf.iter().map(|l| l.len()).sum::<usize>() > MAX_PEM_BYTES * 2 {
-          return Err(err("内联块过大"));
+          return Err(err("Inline block is too large"));
         }
       }
       continue;
@@ -304,7 +304,7 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
         .trim()
         .to_ascii_lowercase();
       if !INLINE_BLOCKS.contains(&name.as_str()) {
-        return Err(err(&format!("不支持的内联块 <{name}>")));
+        return Err(err(&format!("Unsupported inline block <{name}>")));
       }
       block = Some(name);
       buf = Vec::new();
@@ -319,18 +319,18 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
     if name == "remote" {
       remotes_raw.push(args);
       if remotes_raw.len() > MAX_REMOTES {
-        return Err(err("remote 数量过多"));
+        return Err(err("Too many remotes"));
       }
     } else if opts.insert(name.clone(), args).is_some() {
       // Repeated directives are ambiguous; only remotes may repeat.
-      return Err(err(&format!("重复指令 {name}")));
+      return Err(err(&format!("Duplicate directive {name}")));
     }
   }
   if block.is_some() {
-    return Err(err("内联块未结束"));
+    return Err(err("Unterminated inline block"));
   }
   if remotes_raw.is_empty() {
-    return Err(err("缺少 remote"));
+    return Err(err("Missing remote"));
   }
 
   let arg = |name: &str| opts.get(name).and_then(|a| a.first()).cloned();
@@ -348,7 +348,7 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
   let mut remotes = Vec::new();
   for r in &remotes_raw {
     if r.is_empty() || r.len() > 3 {
-      return Err(err("remote 格式无效"));
+      return Err(err("Invalid remote format"));
     }
     remotes.push(Remote {
       host: validate_host(&r[0])?,
@@ -360,18 +360,18 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
   // dev must be tun (tap cannot work in userspace).
   if let Some(dev) = arg("dev") {
     if !dev.to_ascii_lowercase().starts_with("tun") {
-      return Err(err("仅支持 tun 模式"));
+      return Err(err("Only tun mode is supported"));
     }
   }
   if let Some(dev_type) = arg("dev-type") {
     if dev_type.to_ascii_lowercase() != "tun" {
-      return Err(err("仅支持 tun 模式"));
+      return Err(err("Only tun mode is supported"));
     }
   }
 
   // Inline material.
   let ca_pem = validate_pem(inline.get("ca").map(|v| &v[..]).unwrap_or(&[]), "CERTIFICATE", true)?
-    .ok_or_else(|| err("缺少有效的 CA 证书"))?;
+    .ok_or_else(|| err("Missing a valid CA certificate"))?;
   let cert_pem = match inline.get("cert") {
     Some(lines) => validate_pem(lines, "CERTIFICATE", false)?,
     None => None,
@@ -388,13 +388,13 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
       }
       match found {
         Some(pem) => Some(pem),
-        None => return Err(err("客户端私钥无效")),
+        None => return Err(err("Invalid client private key")),
       }
     }
     None => None,
   };
   if cert_pem.is_some() != key_pem.is_some() {
-    return Err(err("客户端证书与私钥必须成对"));
+    return Err(err("Client certificate and private key must be provided together"));
   }
   let tls_auth = match inline.get("tls-auth") {
     Some(lines) => Some(validate_static_key(lines)?),
@@ -411,7 +411,7 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
       if joined.len() < 64 || joined.len() > MAX_PEM_BYTES
         || !joined.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_'))
       {
-        return Err(err("tls-crypt-v2 密钥无效"));
+        return Err(err("Invalid tls-crypt-v2 key"));
       }
       Some(lines.clone())
     }
@@ -423,7 +423,7 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
     Some(d) => match d.as_str() {
       "0" => Some("server".to_string()),
       "1" => Some("client".to_string()),
-      _ => return Err(err("key-direction 无效")),
+      _ => return Err(err("Invalid key-direction")),
     },
     None => None,
   };
@@ -441,7 +441,7 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
       }
     }
     if data_ciphers.is_empty() || data_ciphers.len() > 8 {
-      return Err(err("data-ciphers 无效"));
+      return Err(err("Invalid data-ciphers"));
     }
   }
   let cipher = match arg("cipher") {
@@ -470,7 +470,7 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
       if ALLOWED_AUTH.contains(&a.as_str()) {
         Some(a)
       } else {
-        return Err(err("auth 算法不受支持或过弱"));
+        return Err(err("Unsupported or too-weak auth algorithm"));
       }
     }
     None => None,
@@ -479,7 +479,7 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
   let verify_x509_name = match arg("verify-x509-name") {
     Some(name) => {
       if name.is_empty() || name.len() > 253 || name.bytes().any(|b| b <= 0x20) {
-        return Err(err("verify-x509-name 无效"));
+        return Err(err("Invalid verify-x509-name"));
       }
       let kind = opts
         .get("verify-x509-name")
@@ -487,7 +487,7 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
         .cloned()
         .unwrap_or_else(|| "subject".into());
       if !matches!(kind.as_str(), "subject" | "name" | "name-prefix") {
-        return Err(err("verify-x509-name 类型无效"));
+        return Err(err("Invalid verify-x509-name type"));
       }
       Some((name, kind))
     }
@@ -495,24 +495,24 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
   };
   let remote_cert_tls = match arg("remote-cert-tls") {
     Some(v) if matches!(v.as_str(), "server" | "client") => Some(v),
-    Some(_) => return Err(err("remote-cert-tls 无效")),
+    Some(_) => return Err(err("Invalid remote-cert-tls")),
     None => None,
   };
   let ns_cert_type = match arg("ns-cert-type") {
     Some(v) if matches!(v.as_str(), "server" | "client") => Some(v),
-    Some(_) => return Err(err("ns-cert-type 无效")),
+    Some(_) => return Err(err("Invalid ns-cert-type")),
     None => None,
   };
   let tls_version_min = match arg("tls-version-min") {
     Some(v) if matches!(v.as_str(), "1.0" | "1.1" | "1.2" | "1.3") => Some(v),
-    Some(_) => return Err(err("tls-version-min 无效")),
+    Some(_) => return Err(err("Invalid tls-version-min")),
     None => None,
   };
   let numeric = |name: &str, max: u32| -> Result<Option<u32>, String> {
     match arg(name) {
       Some(v) => match v.parse::<u32>() {
         Ok(n) if n > 0 && n <= max => Ok(Some(n)),
-        _ => Err(err(&format!("{name} 无效"))),
+        _ => Err(err(&format!("Invalid {name}"))),
       },
       None => Ok(None),
     }
@@ -526,7 +526,7 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
       let ok = args.len() <= 2
         && args.iter().all(|a| a == "infinite" || a.parse::<u64>().is_ok());
       if !ok {
-        return Err(err(&format!("{name} 参数无效")));
+        return Err(err(&format!("Invalid {name} arguments")));
       }
     }
   }
@@ -536,7 +536,7 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
     // A file path argument would read credentials from disk; inline
     // credentials are also not accepted from untrusted configs.
     if opts.get("auth-user-pass").map(|a| !a.is_empty()).unwrap_or(false) {
-      return Err(err("auth-user-pass 不得引用文件"));
+      return Err(err("auth-user-pass must not reference a file"));
     }
   }
 
@@ -556,16 +556,16 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
     }
     if IGNORED_NUMERIC.contains(&name.as_str()) {
       if args.len() > 2 || args.iter().any(|a| a.parse::<u64>().is_err()) {
-        return Err(err(&format!("{name} 参数无效")));
+        return Err(err(&format!("Invalid {name} arguments")));
       }
       continue;
     }
-    return Err(err(&format!("不支持的指令 {name}")));
+    return Err(err(&format!("Unsupported directive {name}")));
   }
   // Inline-only material: file references for ca/cert/key/tls-* rejected.
   for name in ["ca", "cert", "key"] {
     if has(name) {
-      return Err(err(&format!("{name} 必须内联，不接受文件引用")));
+      return Err(err(&format!("{name} must be inline; file references are not accepted")));
     }
   }
   for name in ["tls-auth", "tls-crypt", "tls-crypt-v2"] {
@@ -575,7 +575,7 @@ pub fn parse_ovpn(text: &str) -> Result<ParsedOvpn, String> {
       let ok = args.is_empty()
         || (name == "tls-auth" && args.len() == 1 && matches!(args[0].as_str(), "0" | "1"));
       if !ok {
-        return Err(err(&format!("{name} 必须内联，不接受文件引用")));
+        return Err(err(&format!("{name} must be inline; file references are not accepted")));
       }
     }
   }

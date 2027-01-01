@@ -47,7 +47,7 @@ fn split_csv_line(line: &str) -> Vec<String> {
 
 pub fn parse_gate_csv(body: &str) -> Result<Vec<GateServer>, String> {
   if body.len() > MAX_CSV_BYTES {
-    return Err("VPN Gate 服务器列表过大，已拒绝".into());
+    return Err("VPN Gate server list is too large; rejected".into());
   }
   let mut servers = Vec::new();
   for line in body.lines() {
@@ -88,7 +88,7 @@ pub fn parse_gate_csv(body: &str) -> Result<Vec<GateServer>, String> {
     });
   }
   if servers.is_empty() {
-    return Err("VPN Gate 服务器列表为空或格式异常".into());
+    return Err("VPN Gate server list is empty or malformed".into());
   }
   Ok(servers)
 }
@@ -103,7 +103,7 @@ pub async fn fetch_gate_servers() -> Result<Vec<GateServer>, String> {
     .http1_only()
     .user_agent("Mozilla/5.0")
     .build()
-    .map_err(|_| "创建网络客户端失败".to_string())?;
+    .map_err(|_| "Failed to create the network client".to_string())?;
   let resp = client
     .get(VPNGATE_API_URL)
     .send()
@@ -121,17 +121,17 @@ pub async fn fetch_gate_servers() -> Result<Vec<GateServer>, String> {
       } else {
         "network"
       };
-      format!("无法获取 VPN Gate 服务器列表（网络错误：{kind}）")
+      format!("Could not fetch the VPN Gate server list (network error: {kind})")
     })?;
   if !resp.status().is_success() {
-    return Err(format!("VPN Gate 服务器列表请求失败：HTTP {}", resp.status().as_u16()));
+    return Err(format!("VPN Gate server list request failed: HTTP {}", resp.status().as_u16()));
   }
   let mut body: Vec<u8> = Vec::new();
   let mut stream = resp.bytes_stream();
   while let Some(chunk) = stream.next().await {
-    let chunk = chunk.map_err(|_| "VPN Gate 服务器列表下载中断".to_string())?;
+    let chunk = chunk.map_err(|_| "VPN Gate server list download was interrupted".to_string())?;
     if body.len() + chunk.len() > MAX_CSV_BYTES {
-      return Err("VPN Gate 服务器列表过大，已拒绝".into());
+      return Err("VPN Gate server list is too large; rejected".into());
     }
     body.extend_from_slice(&chunk);
   }
