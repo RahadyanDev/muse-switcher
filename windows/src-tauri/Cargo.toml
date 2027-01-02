@@ -1,6 +1,6 @@
 [package]
 name = "muse-switcher"
-version = "1.9.14"
+version = "1.9.15"
 description = "Muse Switcher — Windows 原生轻量客户端：Meta Muse (muse.ai) 多账号隔离切换、多账号群聊协作与插件/Skill 管理"
 authors = ["lucaisgrowing"]
 edition = "2021"
@@ -30,6 +30,8 @@ rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "native-tls", "http2", "json", "stream", "socks"] }
 futures-util = "0.3"
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging", "tls12"] }
+webpki-roots = "0.26"
 local-ip-address = "0.6"
 arboard = "3"
 open = "5"

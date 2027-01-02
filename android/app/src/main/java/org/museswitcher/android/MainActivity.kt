@@ -243,7 +243,18 @@ class MainActivity : ComponentActivity() {
                 handleAccountStatusUpdate(accId, authState, botState)
             },
             onQuotaUpdate = { accId, quota ->
-                mutateAccount(accId) { it.copy(quota = quota) }
+                // The page also reports quota passively (percent only); keep the plan and
+                // reset date from the last full query instead of wiping them.
+                mutateAccount(accId) { acc ->
+                    val old = acc.quota
+                    val merged = if (old == null) quota else quota.copy(
+                        planName = quota.planName ?: old.planName,
+                        resetText = quota.resetText ?: old.resetText,
+                        extraRemainingPercent = quota.extraRemainingPercent ?: old.extraRemainingPercent,
+                        resetsAtMs = quota.resetsAtMs ?: old.resetsAtMs?.takeIf { it > System.currentTimeMillis() },
+                    )
+                    acc.copy(quota = merged)
+                }
             },
             onAutoApproved = { _, label ->
                 showMessage(AppLang.tr(uiLocale(), "已自动批准：$label", "Auto-approved: $label", "자동 승인: $label", "Автоодобрено: $label"))
@@ -513,6 +524,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (::webViewPool.isInitialized) {
+            webViewPool.probeAllWarmQuota(force = true)
+            webViewPool.setQuotaTimerEnabled(true)
+        }
         hasNotificationPerm = MuseNotificationHelper.hasNotificationPermission(this)
         val apk = pendingInstallApk
         if (apk != null && apk.exists() && isAppForeground) {
@@ -548,6 +563,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         isAppForeground = false
+        if (::webViewPool.isInitialized) webViewPool.setQuotaTimerEnabled(false)
         super.onStop()
     }
 

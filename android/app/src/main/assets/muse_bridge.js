@@ -19,7 +19,11 @@
   let lastApproveAt = 0;
   let lastStatusKey = "";
   let lastQuotaKey = "";
+  let lastAuthQuotaAt = 0;
+  let lastBotState = "idle";
+  let lastAuthState = "unknown";
   let coreAuthFailCount = 0;
+  const origFetch = window.fetch;
 
   function isBtnDisabled(el) {
     return Boolean(el && (el.disabled || (el.getAttribute && el.getAttribute("aria-disabled") === "true")));
@@ -70,17 +74,37 @@
     } catch (_) {}
   }
 
-  function reportQuotaSafe(obj) {
+  function reportQuotaSafe(obj, isAuthoritative) {
     try {
+      if (!obj || typeof obj !== "object") return;
+      const latestAuthAt = Math.max(lastAuthQuotaAt, Number(window.__museLastAuthQuotaAt) || 0);
+      if (!isAuthoritative && latestAuthAt && (Date.now() - latestAuthAt) < 600000) {
+        return;
+      }
+      if (isAuthoritative) {
+        lastAuthQuotaAt = Date.now();
+        window.__museLastAuthQuotaAt = lastAuthQuotaAt;
+      }
+      const dedupKey = JSON.stringify({
+        u: obj.usedPercent,
+        r: obj.remainingPercent,
+        p: obj.planName || "",
+        t: obj.resetText || "",
+        x: obj.extraRemainingPercent ?? null,
+      });
+      if (dedupKey === lastQuotaKey) return;
+      lastQuotaKey = dedupKey;
       const json = JSON.stringify(obj);
-      if (json === lastQuotaKey) return;
-      lastQuotaKey = json;
       if (postBridge({ type: "quota", quotaJson: json })) return;
       if (window.MuseAndroid && typeof window.MuseAndroid.reportQuota === "function") {
         window.MuseAndroid.reportQuota(json);
       }
     } catch (_) {}
   }
+
+  window.__museRefreshBackendQuota = function () {
+    return typeof window.__museProbeQuota === "function" ? window.__museProbeQuota() : Promise.resolve(false);
+  };
 
   function triggerRealClick(btn) {
     try { btn.focus && btn.focus({ preventScroll: true }); } catch (_) {}
@@ -276,7 +300,18 @@
         ? "needs_auth"
         : (stopBtn && isVisible(stopBtn) ? "working" : "idle");
       if (authState !== "unknown") {
+        const prevAuth = lastAuthState;
+        const prevBot = lastBotState;
+        lastAuthState = authState;
+        lastBotState = botState;
         reportStatusSafe(authState, botState);
+        if (authState === "authenticated" && prevBot === "working" && botState === "idle") {
+          setTimeout(() => {
+            if (typeof window.__museProbeQuota === "function") {
+              void window.__museProbeQuota();
+            }
+          }, 2500);
+        }
       }
 
       // Lightweight quota text scrape when settings / usage banner is visible
@@ -297,7 +332,6 @@
   }
 
   // Intercept JSON responses for Muse usage/quota and core auth endpoints only
-  const origFetch = window.fetch;
   if (typeof origFetch === "function") {
     window.fetch = function (...args) {
       const p = origFetch.apply(this, args);
@@ -340,7 +374,7 @@
                     usedPercent: Math.min(100, Math.max(0, used)),
                     remainingPercent: Math.min(100, Math.max(0, remaining)),
                     updatedAtMs: Date.now(),
-                  });
+                  }, true);
                 }
               }).catch(() => {});
             } catch (_) {}
@@ -544,21 +578,27 @@
     });
   }
 
+  const DARK_SURFACE_SELECTOR =
+    "body, main, header, nav, aside, footer, section, article, div, form, textarea, input, button, ul, ol, li, p, span, strong, b, em, i, code, pre, blockquote, h1, h2, h3, h4, h5, h6, a, label, small, dd, dt, figcaption, summary, table, tr, td, th";
+
   function tagDarkModeSurfaces() {
     try {
       if (document.documentElement.getAttribute("data-muse-dark") !== "1") return;
-      const nodes = document.querySelectorAll(
-        "body, main, header, nav, aside, footer, section, article, div, form, textarea, input, button, ul, ol, li, p, span, strong, b, em, i, code, pre, blockquote, h1, h2, h3, h4, h5, h6, a, label, small, dd, dt, figcaption, summary, table, tr, td, th"
-      );
       // Scan from newest/bottom nodes upward with a per-pass budget of newly inspected nodes,
       // so long chat threads never leave newly streamed messages untagged.
-      const MAX_NEW_INSPECTED = 1200;
+      tagDarkNodes(document.querySelectorAll(DARK_SURFACE_SELECTOR), 1200);
+    } catch (_) {}
+  }
+
+  // Classifies not-yet-checked nodes (last to first) and tags light surfaces / dark text.
+  // Returns how many nodes were inspected.
+  function tagDarkNodes(nodes, maxInspected) {
       let inspected = 0;
       // Batch reads first, then writes, to avoid forced synchronous style recalculation thrashing
       const toBg1 = [];
       const toBg2 = [];
       const toFg = [];
-      for (let i = nodes.length - 1; i >= 0 && inspected < MAX_NEW_INSPECTED; i--) {
+      for (let i = nodes.length - 1; i >= 0 && inspected < maxInspected; i--) {
         const el = nodes[i];
         if (!el || el.nodeType !== 1 || darkCheckedNodes.has(el)) continue;
         darkCheckedNodes.add(el);
@@ -584,7 +624,119 @@
       for (let i = 0; i < toBg1.length; i++) toBg1[i].setAttribute("data-muse-dark-bg", "1");
       for (let i = 0; i < toBg2.length; i++) toBg2[i].setAttribute("data-muse-dark-bg", "2");
       for (let i = 0; i < toFg.length; i++) toFg[i].setAttribute("data-muse-dark-fg", "1");
-    } catch (_) {}
+      return inspected;
+  }
+
+  // Elements the page adds (menus opened from a reply's "…" button, dialogs, popovers, toasts)
+  // are tagged inside the MutationObserver callback, which runs before the next paint, so they
+  // never flash light until the 1.6 s interval catches up. Portals often mount first and get
+  // their colour class a frame later, so for 300 ms new subtrees are also watched for class /
+  // style changes (re-tagged in the same pre-paint callback), and checked once more on the next
+  // frame and after 150 ms. Each callback inspects at most 400 nodes; anything beyond that is
+  // left to the interval scan, so long streamed replies stay cheap.
+  const DARK_MUTATION_BUDGET = 400;
+  let darkObserver = null;
+  let darkRecheckRoots = [];
+  let darkRecheckScheduled = false;
+
+  function collectDarkSubtree(root, out) {
+    if (!root || root.nodeType !== 1 || !root.isConnected) return;
+    if (root.matches && root.matches(DARK_SURFACE_SELECTOR)) out.push(root);
+    const inner = root.querySelectorAll ? root.querySelectorAll(DARK_SURFACE_SELECTOR) : [];
+    for (let i = 0; i < inner.length; i++) out.push(inner[i]);
+  }
+
+  function tagDarkRoots(roots, forget) {
+    const nodes = [];
+    for (let i = 0; i < roots.length; i++) collectDarkSubtree(roots[i], nodes);
+    if (forget) {
+      // Re-check: drop the "already checked" mark on nodes that are still untagged.
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        if (!el.hasAttribute("data-muse-dark-bg") || !el.hasAttribute("data-muse-dark-fg")) darkCheckedNodes.delete(el);
+      }
+    }
+    // tagDarkNodes walks last to first; reverse so the earliest added (outermost) nodes go first.
+    nodes.reverse();
+    tagDarkNodes(nodes, DARK_MUTATION_BUDGET);
+  }
+
+  // Short-lived watcher for class/style changes on freshly added subtrees (at most 8 at a time).
+  let darkAttrWatchers = 0;
+  function watchNewRootStyles(roots) {
+    if (typeof MutationObserver !== "function") return;
+    for (let i = 0; i < roots.length && darkAttrWatchers < 8; i++) {
+      const root = roots[i];
+      if (!root || root.nodeType !== 1) continue;
+      darkAttrWatchers += 1;
+      const mo = new MutationObserver((records) => {
+        try {
+          if (document.documentElement.getAttribute("data-muse-dark") !== "1") return;
+          const targets = [];
+          for (let r = 0; r < records.length; r++) {
+            const t = records[r].target;
+            if (t && t.nodeType === 1 && targets.indexOf(t) < 0) targets.push(t);
+          }
+          if (targets.length) tagDarkRoots(targets, true);
+        } catch (_) {}
+      });
+      mo.observe(root, { attributes: true, attributeFilter: ["class", "style"], subtree: true });
+      setTimeout(() => {
+        mo.disconnect();
+        darkAttrWatchers -= 1;
+      }, 300);
+    }
+  }
+
+  function scheduleDarkRecheck(roots) {
+    for (let i = 0; i < roots.length && darkRecheckRoots.length < 64; i++) darkRecheckRoots.push(roots[i]);
+    if (darkRecheckScheduled) return;
+    darkRecheckScheduled = true;
+    const run = (final) => {
+      try {
+        if (document.documentElement.getAttribute("data-muse-dark") !== "1") return;
+        tagDarkRoots(darkRecheckRoots, true);
+      } catch (_) {
+      } finally {
+        if (final) {
+          darkRecheckRoots = [];
+          darkRecheckScheduled = false;
+        }
+      }
+    };
+    requestAnimationFrame(() => run(false));
+    setTimeout(() => run(true), 150);
+  }
+
+  function startDarkObserver() {
+    if (darkObserver || typeof MutationObserver !== "function") return;
+    darkObserver = new MutationObserver((records) => {
+      try {
+        if (document.documentElement.getAttribute("data-muse-dark") !== "1") return;
+        const roots = [];
+        for (let r = 0; r < records.length; r++) {
+          const added = records[r].addedNodes;
+          for (let i = 0; i < added.length; i++) {
+            const n = added[i];
+            if (n.nodeType === 1 && n.id !== "muse-switcher-dark-css") roots.push(n);
+          }
+        }
+        if (!roots.length) return;
+        tagDarkRoots(roots, false);
+        watchNewRootStyles(roots);
+        scheduleDarkRecheck(roots);
+      } catch (_) {}
+    });
+    darkObserver.observe(document.documentElement, { childList: true, subtree: true });
+  }
+
+  function stopDarkObserver() {
+    if (darkObserver) {
+      darkObserver.disconnect();
+      darkObserver = null;
+    }
+    darkRecheckRoots = [];
+    darkRecheckScheduled = false;
   }
 
   window.__museApplyDarkTheme = function (enabled) {
@@ -593,6 +745,7 @@
       document.documentElement.style.colorScheme = dark ? "dark" : "light";
       let styleEl = document.getElementById("muse-switcher-dark-css");
       if (!dark) {
+        stopDarkObserver();
         document.documentElement.removeAttribute("data-muse-dark");
         if (styleEl) styleEl.remove();
         clearDarkModeTags();
@@ -604,6 +757,7 @@
       const htmlC = parseRgbColor(getComputedStyle(document.documentElement).backgroundColor);
       const effectiveLum = bodyC !== null ? bodyC.lum : (htmlC !== null ? htmlC.lum : null);
       if (effectiveLum !== null && effectiveLum < 0.35) {
+        stopDarkObserver();
         if (styleEl) styleEl.remove();
         clearDarkModeTags();
         return;
@@ -627,6 +781,7 @@
       darkCheckedNodes = new WeakSet();
       document.documentElement.setAttribute("data-muse-dark", "1");
       tagDarkModeSurfaces();
+      startDarkObserver();
     } catch (_) {}
   };
 
@@ -641,6 +796,8 @@
     let userReadingHistory = false;
     let lockedScroller = null;
     let prevLockedDist = null;
+    let lastLockedScrollHeight = 0;
+    let lockedGrowObserver = null;
     let lastUserScrollInputTs = 0;
     let lastUserDownScrollTs = 0;
     let lastUserNavClickTs = 0;
@@ -685,14 +842,42 @@
       }
       return best;
     };
+    const stopLockedGrowObserver = () => {
+      if (lockedGrowObserver) {
+        try { lockedGrowObserver.disconnect(); } catch (_) {}
+        lockedGrowObserver = null;
+      }
+    };
     const lockFeed = (sc) => {
       userReadingHistory = true;
-      lockedScroller = sc;
+      if (lockedScroller !== sc || !lockedGrowObserver) {
+        stopLockedGrowObserver();
+        lockedScroller = sc;
+        lastLockedScrollHeight = sc.scrollHeight || 0;
+        if (typeof MutationObserver === "function") {
+          lockedGrowObserver = new MutationObserver(() => {
+            if (!userReadingHistory || !lockedScroller || !lockedScroller.isConnected) return;
+            const nextSh = lockedScroller.scrollHeight || 0;
+            const dh = nextSh - lastLockedScrollHeight;
+            lastLockedScrollHeight = nextSh;
+            if (dh > 0 && dh < 800 && isColRev(lockedScroller)) {
+              const cur = getScrollTop(lockedScroller);
+              if (cur < -20 && origSetScrollTop) {
+                try { origSetScrollTop.call(lockedScroller, cur - dh); } catch (_) {}
+              }
+            }
+          });
+          try { lockedGrowObserver.observe(sc, { childList: true, subtree: true, characterData: true }); } catch (_) {}
+        }
+      } else {
+        lastLockedScrollHeight = sc.scrollHeight || 0;
+      }
       prevLockedDist = distFromBottom(sc);
     };
     const unlockFeed = () => {
       userReadingHistory = false;
       prevLockedDist = null;
+      stopLockedGrowObserver();
     };
     const resetIfRouteChanged = () => {
       const curPath = location.pathname + location.search;
@@ -701,6 +886,8 @@
         userReadingHistory = false;
         lockedScroller = null;
         prevLockedDist = null;
+        lastLockedScrollHeight = 0;
+        stopLockedGrowObserver();
       }
     };
 
@@ -739,7 +926,7 @@
       const btn = ev.target && ev.target.closest ? ev.target.closest('button, [role="button"], a[href]') : null;
       if (btn) {
         const lbl = ((btn.getAttribute("aria-label") || "") + " " + (btn.getAttribute("title") || "") + " " + (btn.textContent || "")).toLowerCase();
-        const isExplicitNav = /send|submit|bottom|latest|发送|提交|回到底部|最新/.test(lbl);
+        const isExplicitNav = /send|submit|bottom|latest|发送|提交|回到底部|最新|보내기|전송/.test(lbl);
         const insideLockedFeed = Boolean(lockedScroller && lockedScroller.isConnected && lockedScroller.contains(btn));
         if (isExplicitNav) {
           lastUserNavClickTs = now;
@@ -783,6 +970,15 @@
       return Boolean(allowDescendant && targetEl instanceof Node && lockedScroller.contains(targetEl));
     };
 
+    const isJumpToBottom = (el, targetTop) => {
+      if (!Number.isFinite(targetTop)) return false;
+      const cur = getScrollTop(el);
+      if (targetTop <= cur + 8) return false;
+      if (cur < 0 || isColRev(el)) return targetTop >= -140;
+      const maxTop = Math.max(0, (el.scrollHeight || 0) - (el.clientHeight || 0));
+      return maxTop - targetTop <= 140;
+    };
+
     if (origGetScrollTop && origSetScrollTop) {
       try {
         Object.defineProperty(Element.prototype, "scrollTop", {
@@ -790,9 +986,8 @@
           enumerable: scrollTopDesc.enumerable,
           get() { return origGetScrollTop.call(this); },
           set(val) {
-            const cur = origGetScrollTop.call(this);
             const num = Number(val);
-            if (shouldBlockProgrammaticScroll(this, Number.isFinite(num) && num > cur + 8, false)) return;
+            if (shouldBlockProgrammaticScroll(this, isJumpToBottom(this, num), false)) return;
             origSetScrollTop.call(this, val);
           },
         });
@@ -809,7 +1004,7 @@
       let targetTop = null;
       if (args.length >= 2 && typeof args[1] === "number") targetTop = args[1];
       else if (args[0] && typeof args[0] === "object" && typeof args[0].top === "number") targetTop = args[0].top;
-      if (shouldBlockProgrammaticScroll(this, targetTop !== null && targetTop > getScrollTop(this) + 8, false)) return;
+      if (shouldBlockProgrammaticScroll(this, targetTop !== null && isJumpToBottom(this, targetTop), false)) return;
       return origFn.apply(this, args);
     };
     if (typeof Element.prototype.scrollTo === "function") Element.prototype.scrollTo = wrapScrollTo(Element.prototype.scrollTo);
@@ -820,7 +1015,7 @@
         let dy = 0;
         if (args.length >= 2 && typeof args[1] === "number") dy = args[1];
         else if (args[0] && typeof args[0] === "object" && typeof args[0].top === "number") dy = args[0].top;
-        if (shouldBlockProgrammaticScroll(this, dy > 8, false)) return;
+        if (shouldBlockProgrammaticScroll(this, dy > 8 && isJumpToBottom(this, getScrollTop(this) + dy), false)) return;
         return origScrollBy.apply(this, args);
       };
     }

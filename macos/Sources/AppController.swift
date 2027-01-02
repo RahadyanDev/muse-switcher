@@ -564,6 +564,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
   private var modalOpen: Bool = false
   private var sidebarCollapsed: Bool = false
   private var measuredSidebarWidth: CGFloat? = nil
+  private var measuredStageTop: CGFloat? = nil
   private var railHoverExpanded: Bool = false
   private var lastRailCollapsePingAt: TimeInterval = 0
   private var relayMediaDataUrlCache: [String: String] = [:]
@@ -696,8 +697,62 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
     !store.settings.minimizeToTray
   }
 
+  private var pendingHideAfterExitFullScreen = false
+  private var pendingMiniModeAfterExitFullScreen = false
+  private var isEnteringFullScreen = false
+  private var isExitingFullScreen = false
+
+  private func showMainWindowSafely() {
+    pendingHideAfterExitFullScreen = false
+    NSApp.activate(ignoringOtherApps: true)
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    window.acceptsMouseMovedEvents = true
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  private func hideMainWindowSafely() {
+    if isEnteringFullScreen || isExitingFullScreen || window.styleMask.contains(.fullScreen) {
+      pendingHideAfterExitFullScreen = true
+      if window.styleMask.contains(.fullScreen) && !isExitingFullScreen {
+        window.toggleFullScreen(nil)
+      }
+      return
+    }
+    window.orderOut(nil)
+  }
+
+  private func applyMiniModeWindowLayout() {
+    window.saveFrame(usingName: "MuseSwitcherMainWindow")
+    window.setFrameAutosaveName("")
+    preMiniFrame = window.frame
+    window.minSize = NSSize(width: 360, height: 500)
+    window.level = .floating
+    let screenFrame = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let w: CGFloat = 420
+    let h: CGFloat = min(680, screenFrame.height - 40)
+    let x = screenFrame.maxX - w - 20
+    let y = screenFrame.maxY - h - 20
+    window.setFrame(NSRect(x: x, y: y, width: w, height: h), display: true, animate: true)
+    positionTrafficLights()
+    layoutWebViews()
+  }
+
+  private func clampFrameToConnectedScreens(_ frame: NSRect) -> NSRect {
+    let matching = NSScreen.screens.first { screen in
+      let vf = screen.visibleFrame
+      let inter = vf.intersection(frame)
+      return !inter.isNull && inter.width >= 120 && inter.height >= 80 && frame.maxY <= vf.maxY + 40 && frame.maxY >= vf.minY + 40
+    }
+    let vf = matching?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let w = min(max(frame.width, 980), vf.width)
+    let h = min(max(frame.height, 640), vf.height)
+    let x = matching != nil ? min(max(frame.origin.x, vf.minX), vf.maxX - w) : vf.midX - w / 2
+    let y = matching != nil ? min(max(frame.origin.y, vf.minY), vf.maxY - h) : vf.midY - h / 2
+    return NSRect(x: x, y: y, width: w, height: h)
+  }
+
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    if !flag { window.makeKeyAndOrderFront(nil) }
+    showMainWindowSafely()
     return true
   }
 
@@ -726,11 +781,62 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
-    if !isQuitting && store.settings.minimizeToTray {
-      window.orderOut(nil)
+    if !isQuitting {
+      if store.settings.minimizeToTray {
+        hideMainWindowSafely()
+        return false
+      }
+      isQuitting = true
+      NSApp.terminate(nil)
       return false
     }
     return true
+  }
+
+  func windowWillEnterFullScreen(_ notification: Notification) {
+    isEnteringFullScreen = true
+  }
+
+  func windowDidEnterFullScreen(_ notification: Notification) {
+    isEnteringFullScreen = false
+    layoutWebViews()
+    if pendingHideAfterExitFullScreen || pendingMiniModeAfterExitFullScreen {
+      window.toggleFullScreen(nil)
+    }
+  }
+
+  func windowDidFailToEnterFullScreen(_ window: NSWindow, error: Error) {
+    isEnteringFullScreen = false
+    if pendingHideAfterExitFullScreen {
+      pendingHideAfterExitFullScreen = false
+      window.orderOut(nil)
+    } else if pendingMiniModeAfterExitFullScreen {
+      pendingMiniModeAfterExitFullScreen = false
+      if miniMode { applyMiniModeWindowLayout() }
+    }
+  }
+
+  func windowWillExitFullScreen(_ notification: Notification) {
+    isExitingFullScreen = true
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    isExitingFullScreen = false
+    positionTrafficLights()
+    layoutWebViews()
+    if pendingHideAfterExitFullScreen {
+      pendingHideAfterExitFullScreen = false
+      window.orderOut(nil)
+    } else if pendingMiniModeAfterExitFullScreen {
+      pendingMiniModeAfterExitFullScreen = false
+      if miniMode { applyMiniModeWindowLayout() }
+    }
+  }
+
+  func windowDidFailToExitFullScreen(_ window: NSWindow, error: Error) {
+    isExitingFullScreen = false
+    pendingHideAfterExitFullScreen = false
+    pendingMiniModeAfterExitFullScreen = false
   }
 
   func windowDidResize(_ notification: Notification) {
@@ -786,6 +892,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
   }
 
   private func positionTrafficLights() {
+    guard window?.styleMask.contains(.fullScreen) != true else { return }
     let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
     let xs: [CGFloat] = [16, 36, 56]
     for (idx, kind) in buttons.enumerated() {
@@ -1278,8 +1385,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
         return
       }
       guard let self else { return }
-      NSApp.activate(ignoringOtherApps: true)
-      self.window?.makeKeyAndOrderFront(nil)
+      self.showMainWindowSafely()
       if let accId, self.store.accounts.contains(where: { $0.id == accId }) {
         _ = try? await self.selectAccount(accId)
       }
@@ -1288,12 +1394,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
   }
 
   @objc private func toggleWindow() {
-    if window.isVisible && window.isKeyWindow {
-      window.orderOut(nil)
+    if window.isVisible && !window.isMiniaturized && window.isKeyWindow {
+      hideMainWindowSafely()
     } else {
-      NSApp.activate(ignoringOtherApps: true)
-      window.acceptsMouseMovedEvents = true
-    window.makeKeyAndOrderFront(nil)
+      showMainWindowSafely()
     }
   }
 
@@ -1305,6 +1409,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
       backing: .buffered,
       defer: false
     )
+    window.isReleasedWhenClosed = false
     window.title = "Muse Switcher"
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
@@ -1380,7 +1485,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
     }
     let effectiveSidebarW = measuredSidebarWidth ?? SIDEBAR_WIDTH
     let leftW: CGFloat = (sidebarCollapsed || miniMode) ? 0 : effectiveSidebarW
-    let topInset: CGFloat = miniMode ? TOP_BAR_HEIGHT : (TOP_BAR_HEIGHT + ACCOUNT_SUBBAR_HEIGHT)
+    let topInset: CGFloat = miniMode ? TOP_BAR_HEIGHT : (measuredStageTop ?? (TOP_BAR_HEIGHT + ACCOUNT_SUBBAR_HEIGHT))
     let w = max(200, bounds.width - leftW)
     let h = max(200, bounds.height - topInset)
     // AppKit origin is bottom-left: y = 0, height = bounds.height - topInset
@@ -2597,15 +2702,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
         }
         let rawW = (dict["sidebarWidth"] as? Double) ?? (dict["sidebarWidth"] as? NSNumber)?.doubleValue
         let nextW: CGFloat? = rawW.map { CGFloat(min(max($0, 56.0), 420.0)) }
-        let changed: Bool = {
+        let rawTop = (dict["stageTop"] as? Double) ?? (dict["stageTop"] as? NSNumber)?.doubleValue
+        let maxTop = max(40.0, Double((containerView?.bounds.height ?? 800.0) - 200.0))
+        let nextTop: CGFloat? = rawTop.map { CGFloat(min(max($0, 40.0), maxTop)) }
+        let widthChanged: Bool = {
           switch (measuredSidebarWidth, nextW) {
           case (nil, nil): return false
           case let (a?, b?): return abs(a - b) >= 1.0
           default: return true
           }
         }()
-        if changed {
+        let topChanged: Bool = {
+          switch (measuredStageTop, nextTop) {
+          case (_, nil): return false
+          case let (a?, b?): return abs(a - b) >= 1.0
+          case (nil, _?): return true
+          }
+        }()
+        if widthChanged || topChanged {
           measuredSidebarWidth = nextW
+          if let nextTop { measuredStageTop = nextTop }
           layoutWebViews(animated: true)
         }
       }
@@ -2630,27 +2746,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
       if next != miniMode {
         miniMode = next
         if miniMode {
-          window.saveFrame(usingName: "MuseSwitcherMainWindow")
-          window.setFrameAutosaveName("")
-          preMiniFrame = window.frame
-          window.minSize = NSSize(width: 360, height: 500)
-          window.level = .floating
-          let screenFrame = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-          let w: CGFloat = 420
-          let h: CGFloat = min(680, screenFrame.height - 40)
-          let x = screenFrame.maxX - w - 20
-          let y = screenFrame.maxY - h - 20
-          window.setFrame(NSRect(x: x, y: y, width: w, height: h), display: true, animate: true)
+          if isEnteringFullScreen || isExitingFullScreen || window.styleMask.contains(.fullScreen) {
+            pendingMiniModeAfterExitFullScreen = true
+            if window.styleMask.contains(.fullScreen) && !isExitingFullScreen {
+              window.toggleFullScreen(nil)
+            }
+          } else {
+            applyMiniModeWindowLayout()
+          }
         } else {
+          pendingMiniModeAfterExitFullScreen = false
           window.level = .normal
           window.minSize = NSSize(width: 980, height: 640)
           if let saved = preMiniFrame {
-            window.setFrame(saved, display: true, animate: true)
+            window.setFrame(clampFrameToConnectedScreens(saved), display: true, animate: true)
           }
           window.setFrameAutosaveName("MuseSwitcherMainWindow")
+          positionTrafficLights()
+          layoutWebViews()
         }
-        positionTrafficLights()
-        layoutWebViews()
       }
       return ["mini": miniMode]
 

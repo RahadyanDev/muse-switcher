@@ -300,14 +300,16 @@ fun MainScreen(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
+                                            softWrap = false,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.widthIn(max = 136.dp),
+                                            modifier = Modifier.weight(1f, fill = false),
                                         )
                                         if (remPct != null) {
                                             Text(
                                                 text = "$remPct%",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
+                                                softWrap = false,
                                                 color = when {
                                                     remPct <= 15 -> AtelierDanger
                                                     remPct >= 60 -> AtelierOnline
@@ -315,9 +317,21 @@ fun MainScreen(
                                                 },
                                             )
                                         }
+                                        quotaResetLabel(activeAccount, locale, compact = true)?.let { reset ->
+                                            Text(
+                                                text = reset,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                         Text(
                                             text = if (sortedAccounts.size >= 2) "▾ ${sortedAccounts.size}" else "▾",
                                             style = MaterialTheme.typography.labelSmall,
+                                            softWrap = false,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
@@ -851,6 +865,7 @@ private fun buildAccountSubtitle(acc: AccountRecord, locale: UiLocale): String {
     AccountRouting.remainingQuotaPercent(acc)?.let {
         parts.add(AppLang.tr(locale, "剩余 $it%", "$it% left", "잔여 $it%", "ост. $it%"))
     }
+    quotaResetLabel(acc, locale)?.let { parts.add(it) }
     if (acc.networkBlocksDirectOpen()) {
         parts.add(
             AppLang.tr(
@@ -877,4 +892,13 @@ private fun formatCompactSize(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1.0) return String.format(java.util.Locale.US, "%.0f KB", kb)
     return String.format(java.util.Locale.US, "%.1f MB", mb)
+}
+
+/** Reset date of the Muse quota, e.g. "2027/01/05 重置" (or compact "01/05 重置" in topbar). */
+internal fun quotaResetLabel(acc: AccountRecord, locale: UiLocale, compact: Boolean = false): String? {
+    val ms = acc.quota?.resetsAtMs ?: return null
+    if (ms < System.currentTimeMillis() - 3_600_000L) return null
+    val pattern = if (compact) "MM/dd" else "yyyy/MM/dd"
+    val day = java.text.SimpleDateFormat(pattern, java.util.Locale.US).format(java.util.Date(ms))
+    return AppLang.tr(locale, "$day 重置", "resets $day", "$day 초기화", "сброс $day")
 }
