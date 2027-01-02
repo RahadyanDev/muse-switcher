@@ -1188,8 +1188,10 @@ async function openModal(next: ModalState): Promise<void> {
   }
   modalNeedsAnim = Boolean(next) && (!modal || modal.kind !== next?.kind);
   modal = next;
-  await api.setModalOpen(Boolean(next));
+  // Render first: awaiting the native call can stall the config UI while
+  // a VPN tunnel race/reconnect is in flight on the backend.
   render();
+  void api.setModalOpen(Boolean(next));
 }
 
 async function toggleSidebar(): Promise<void> {
@@ -8402,6 +8404,21 @@ function render(): void {
   const prevFeedWasNearBottom =
     !prevFeedEl || prevFeedEl.scrollHeight - prevFeedEl.scrollTop - prevFeedEl.clientHeight < 96;
 
+  // Snapshot emits (quota, VPN status, busy telemetry) re-render the whole
+  // shell; without this, typed modal values (email, alias, ...) reset to
+  // the modal state on every emit and the config form feels stuck.
+  const savedModalFields = new Map<string, { value: string; checked: boolean }>();
+  if (modal) {
+    root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+      ".modal-box input[id], .modal-box textarea[id], .modal-box select[id]"
+    ).forEach((el) => {
+      savedModalFields.set(el.id, {
+        value: el.value,
+        checked: el instanceof HTMLInputElement ? el.checked : false,
+      });
+    });
+  }
+
   lastRenderedShellHtml = nextHtml;
   lastRenderedShellLang = resolvedLang;
   lastRenderedGroupFeedHtml = hasFeedMarkers ? nextFeedHtml : "";
@@ -8414,6 +8431,21 @@ function render(): void {
   modalNeedsAnim = false;
   if (resolvedLang !== "zh-CN") {
     applyLocaleDomPass(root, resolvedLang);
+  }
+
+  if (savedModalFields.size > 0) {
+    savedModalFields.forEach((saved, id) => {
+      const el = document.getElementById(id) as
+        | HTMLInputElement
+        | HTMLTextAreaElement
+        | HTMLSelectElement
+        | null;
+      if (!el) return;
+      if (el.value !== saved.value) el.value = saved.value;
+      if (el instanceof HTMLInputElement && el.checked !== saved.checked) {
+        el.checked = saved.checked;
+      }
+    });
   }
 
   bindEvents();
@@ -9445,7 +9477,11 @@ function bindEvents(): void {
   document.getElementById("btn-vpn-menu")?.addEventListener("click", (e) => {
     e.stopPropagation();
     const menu = document.getElementById("vpn-menu");
-    if (menu) menu.hidden = !menu.hidden;
+    if (!menu) return;
+    menu.hidden = !menu.hidden;
+    // The dropdown extends over the stage, where the native account
+    // WebView would cover it (airspace). Hide the stage while open.
+    void api.setModalOpen(!menu.hidden || Boolean(modal));
   });
   document.querySelectorAll<HTMLElement>("[data-vpn-country]").forEach((el) => {
     el.onclick = (e) => {
@@ -9454,6 +9490,7 @@ function bindEvents(): void {
       if (!acc) return;
       const menu = document.getElementById("vpn-menu");
       if (menu) menu.hidden = true;
+      void api.setModalOpen(Boolean(modal));
       void runAction(
         () => api.switchVpnCountry(acc.id, el.dataset.vpnCountry || ""),
         bi("VPN 已切换", "VPN switched")

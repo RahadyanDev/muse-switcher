@@ -3032,7 +3032,19 @@ impl AppManager {
             if let Some(next_network) =
               AccountNetwork::from_payload(arg0.get("network"), current_proxy.as_deref())?
             {
-              if st.store.accounts[idx].network.as_ref() != Some(&next_network) {
+              // Compare selection identity only: last_good_server changes
+              // whenever a tunnel reconnects, and treating that as a
+              // network edit would stop the tunnel and recreate the view
+              // on every unrelated config save (e.g. changing email).
+              let selection_changed = match st.store.accounts[idx].network.as_ref() {
+                None => true,
+                Some(cur) => {
+                  cur.mode != next_network.mode
+                    || cur.vpn.as_ref().map(|v| (v.provider.clone(), v.country.clone()))
+                      != next_network.vpn.as_ref().map(|v| (v.provider.clone(), v.country.clone()))
+                }
+              };
+              if selection_changed {
                 if next_network.mode != "custom_proxy" && st.store.accounts[idx].proxy_url.is_some() {
                   st.store.accounts[idx].proxy_url = None;
                   if let Some(relay) = st.proxy_relays.remove(&id) {
