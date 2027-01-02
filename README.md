@@ -168,4 +168,4 @@ MIT License.
 
 ---
 
-Made by Brudzewo Muse AI
+Made by Brudzewo Muse AI · Owned by [RahadyanRizqy](https://github.com/RahadyanRizqy)
